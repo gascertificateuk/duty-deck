@@ -1,1 +1,13 @@
-{ "cleanUrls": true, "headers": [{ "source": "/(img|css|js)/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=3600" }] }] }
+{
+  "cleanUrls": true,
+  "functions": { "api/main.js": { "maxDuration": 60 } },
+  "rewrites": [{ "source": "/api/:path*", "destination": "/api/main?route=:path*" }],
+  "headers": [
+    { "source": "/(img|css|js)/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=3600" }] },
+    { "source": "/(.*)", "headers": [
+      { "key": "X-Content-Type-Options", "value": "nosniff" },
+      { "key": "Referrer-Policy", "value": "same-origin" },
+      { "key": "X-Frame-Options", "value": "SAMEORIGIN" }
+    ] }
+  ]
+}
