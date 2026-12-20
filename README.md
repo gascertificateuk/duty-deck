@@ -1,9 +1,63 @@
 # DutyDeck
 
-Clickable prototype of DutyDeck, an HS code finder, import costing sheet and PI/invoice builder for Bangladeshi importers and C&F agents.
+HS code finder, import costing sheet and PI/invoice builder for Bangladeshi importers and C&F agents.
 
-Static site (plain HTML, CSS and JavaScript, no build step). Deploy on Vercel with the default "Other" framework preset; output directory is the repo root.
+- Frontend: plain HTML, CSS and JavaScript (no build step), in `index.html`, `css/` and `js/`.
+- Backend: one Vercel Node function, `api/main.js`, which routes every `/api/*` call (`lib/router.js`).
+- Database: Postgres (Neon through Vercel Storage). Tables are created on the first request.
+- AI HS finder: Google Gemini free tier by default; Claude can be switched on with an env var.
 
-Rates in this prototype are samples, not the official NBR tariff.
+## Deploy on Vercel
 
-Photos: Unsplash (free to use under the Unsplash License).
+1. Import this GitHub repo in Vercel. Framework preset: **Other**. Leave build and output settings empty.
+2. **Database:** in the project, open **Storage → Create → Neon (Postgres)** and connect it to the project. Vercel adds `DATABASE_URL` for you.
+3. **Settings → Environment Variables**, add:
+
+| Name | Needed | What to put |
+|---|---|---|
+| `AUTH_SECRET` | yes | Any random text, 32+ characters. It signs login cookies. Generate one with `openssl rand -hex 32`. |
+| `GEMINI_API_KEY` | for the AI finder | A free key from Google AI Studio (aistudio.google.com → Get API key). |
+| `ADMIN_EMAILS` | yes | Your login email. This account sees the **Tariff data** page to import the NBR tariff. Comma separated for more than one. |
+| `APP_URL` | recommended | The live address, e.g. `https://dutydeck.vercel.app`. Used in invite and reset links. |
+| `RESEND_API_KEY`, `MAIL_FROM` | optional | Send invite and password reset emails through Resend. Without them, invite links are shown in the app to copy or share on WhatsApp. |
+| `AI_PROVIDER` | optional | `gemini` (default) or `claude`. |
+| `ANTHROPIC_API_KEY` | optional | Only when `AI_PROVIDER=claude`. |
+| `GEMINI_MODEL` | optional | Defaults to `gemini-3.8-flash`, falling back to `gemini-2.5-flash`. |
+| `AI_DAILY_LIMIT` | optional | AI searches per team per day. Default 100. |
+
+4. Redeploy. Open the site, sign up with the email you put in `ADMIN_EMAILS`. You are the Owner of your company.
+
+Note on the Gemini free tier: Google may use free-tier prompts to improve its products, and it has per-minute and per-day limits. For private customer data or heavy use, switch to a paid key.
+
+## Tariff data
+
+A sample tariff (24 lines, clearly labelled "not the official NBR tariff") is loaded on first start. To load the official NBR Customs Tariff 2026-27:
+
+1. Save the tariff as CSV (Excel: Save As → CSV UTF-8). Columns: HS code, description, unit, CD, SD, RD, VAT, AIT, AT. Bangla description is optional.
+2. Log in with an `ADMIN_EMAILS` account, open **Tariff data**, choose the file, press **Check file**, then **Import and activate**. Tick "official" only for the gazetted file.
+
+Each import is kept as a version. Lines whose rates changed remember the old rates, which the app shows as "changed in budget". For very large files there is a command line version:
+
+```
+DATABASE_URL=... node scripts/import-tariff.js tariff.csv "NBR Customs Tariff 2026-27" --fy 2026-27 --official
+```
+
+## Roles
+
+- **Owner:** everything, plus company settings, team invites and role changes.
+- **Staff:** HS finder, costing sheets, invoices, HS database.
+
+## Local development
+
+```
+npm install
+DATABASE_URL=postgres://... AUTH_SECRET=$(openssl rand -hex 32) GEMINI_API_KEY=... npm run dev
+```
+
+Tests need a local Postgres (default `postgres://postgres@localhost:5433/postgres`, or set `TEST_DATABASE_URL`). They use a fake AI server, so no key is needed:
+
+```
+npm test
+```
+
+Photos: Unsplash (free to use under the Unsplash License). PDF export uses html2canvas and jsPDF (MIT), bundled in `js/vendor/`.

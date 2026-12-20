@@ -1,7 +1,9 @@
 {
 'use strict';
-const D = window.DD_DATA;
+const D = window.DD_DATA; // sample data: landing page visuals and finder example chips only
 const T = window.DD_T;
+const HS = window.DD_HS;
+const API = window.DD_API;
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const LS = {
@@ -10,26 +12,57 @@ const LS = {
 };
 const clone = o => JSON.parse(JSON.stringify(o));
 
-/* ---------- state ---------- */
-const defaultSettings = {
-  company: 'Meghna Traders Ltd.', address: 'Hossain Chamber (4th floor), 105 Agrabad C/A, Chattogram 4100', bin: '000123456-0101', irc: 'BA-0198723', phone: '+880 1711-555010', email: 'accounts@meghnatraders.com.bd',
-  rate: 122.5, cnf: 18000, lcPct: 0.4, transport: 14000, insPct: 1, logo: ''
-};
+/* ---------- state ----------
+   Everything except the language and a small per-code guidance cache comes from
+   the server (/api). */
+const defaultSettings = { company: '', address: '', bin: '', irc: '', phone: '', email: '', rate: 122.5, cnf: 18000, lcPct: 0.4, transport: 14000, insPct: 1, logo: '' };
+const blankFinder = () => ({ desc: '', mat: '', use: '', origin: 'China', img: '', imgName: '', thumb: '', status: 'idle', step: 0, result: null, err: '' });
 let S = {
   lang: LS.get('lang', 'en'),
-  auth: LS.get('auth', null),
-  settings: Object.assign({}, defaultSettings, LS.get('settings', {})),
-  rows: LS.get('rows', clone(D.costRows)),
-  team: LS.get('team', clone(D.team)),
-  saved: LS.get('saved', D.savedProducts.map(p => p.code)),
-  inv: LS.get('inv', null),
+  booted: false,
+  auth: null,            // signed-in user {id, name, email, role}
+  features: {},          // {ai, aiProvider, email, admin}
+  tariffInfo: null,      // active tariff version summary
+  settings: Object.assign({}, defaultSettings),
+  rows: [],
+  sheet: { id: null, name: '', savedJson: '[]', status: 'saved', updatedAt: null },
+  sheets: null,          // list of saved costing sheets
+  team: [],
+  saved: [],             // [{code, name, img}]
+  inv: null, invId: null, invSavedJson: '', invList: null,
   sel: null,
-  finder: { desc: '', mat: '', use: '', origin: 'China', img: '', imgName: '', status: 'idle', step: 0, set: null, err: '' },
-  compare: { codes: ['8539.52.00', '9405.42.00', '8539.51.00'], value: 8400, qty: 20000 },
-  db: { q: '', sec: null, chap: null, changed: false },
-  openSec: 'XVI'
+  finder: blankFinder(),
+  recent: null, dash: null,
+  info: LS.get('info', {}), // AI guidance per code, for the sources drawer and the comparison guide
+  compare: { codes: [], value: 8400, qty: 20000 },
+  db: { q: '', sec: null, chap: null, changed: false, limit: 150 },
+  openSec: null,
+  admin: { versions: null, preview: null, file: '', fileName: '', busy: false }
 };
-const persist = () => { LS.set('lang', S.lang); LS.set('auth', S.auth); LS.set('settings', S.settings); LS.set('rows', S.rows); LS.set('team', S.team); LS.set('saved', S.saved); LS.set('inv', S.inv); };
+const persist = () => {
+  LS.set('lang', S.lang);
+  const keys = Object.keys(S.info);
+  if (keys.length > 120) keys.slice(0, keys.length - 120).forEach(k => { delete S.info[k]; });
+  LS.set('info', S.info);
+  if (S.auth) queueSheetSave();
+};
+
+/* ---------- tariff ---------- */
+let TAR = { version: null, lines: [], map: new Map() };
+const toLine = l => ({ code: l.c, h: l.h, d: [l.en, l.bn || l.en], u: l.u || 'pcs', r: l.r.map(Number), ch: l.p ? { old: l.p } : undefined });
+function setTariff(data) {
+  const lines = (data.lines || []).map(toLine);
+  TAR = { version: data.version, lines, map: new Map(lines.map(l => [l.code, l])) };
+}
+async function loadTariff(force) {
+  if (!force && TAR.version && S.tariffInfo && TAR.version.id === S.tariffInfo.id) return;
+  const data = await API.get('/tariff');
+  if (!data.notModified) setTariff(data);
+}
+const line = code => TAR.map.get(code) || null;
+const SAMPLE_MAP = new Map(D.lines.map(l => [l.code, l]));
+const lineS = code => SAMPLE_MAP.get(code); // sample lines for the landing page visuals only
+const officialTariff = () => !!(S.tariffInfo && S.tariffInfo.official);
 
 /* ---------- helpers ---------- */
 const bn = () => S.lang === 'bn';
@@ -44,7 +77,6 @@ const bdt = n => nfB.format(n);
 const tk = n => '৳' + nfB.format(n);
 const usd = n => '$' + nfU.format(n);
 const pct = n => (Math.round(n * 100) / 100).toString() + '%';
-const line = code => D.lines.find(l => l.code === code);
 const todayStr = (add = 0) => { const d = new Date(); d.setDate(d.getDate() + add); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const niceDate = s => { if (!s) return ''; const [y, m, d] = s.split('-').map(Number); const dt = new Date(y, m - 1, d); return dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }); };
 const emailOk = v => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
@@ -67,6 +99,7 @@ function rowErrors(row) {
   if (!(row.qty > 0)) e.push('qty');
   if (!(row.price > 0)) e.push('price');
   if (!(row.rate > 0)) e.push('rate');
+  if (!line(row.code)) e.push('code');
   ['freight', 'ins', 'lc', 'cnf', 'transport', 'other'].forEach(k => { if (!(row[k] >= 0)) e.push(k); });
   return e;
 }
@@ -194,13 +227,14 @@ function closeModal() { const m = $('#modal'); if (m) m.remove(); }
 
 /* ---------- drawer (sources) ---------- */
 function openSources(code) {
-  const ln = line(code); const inf = D.info[code];
+  const ln = line(code); const inf = S.info[code];
   const d = $('#drawer');
   d.innerHTML = `<div class="dh"><div><div class="small muted">${t('sources')}</div><h3 class="code">${esc(code)}</h3></div><button class="btn ghost icon" data-a="closeDrawer" aria-label="${t('close')}">${I('x')}</button></div>
   <div class="db">
-    <p class="small muted">${esc(L(ln.d))}</p>
-    <div class="src"><div class="k">${t('srcTariff')}</div><div><b class="code">${esc(code)}</b> · ${esc(L(ln.d))}</div>
-      <div class="rates">${rateChips(ln.r)}</div>
+    ${ln ? `<p class="small muted">${esc(L(ln.d))}</p>` : ''}
+    <div class="src"><div class="k">${t('srcTariff')}</div>${ln ? `<div><b class="code">${esc(code)}</b> · ${esc(L(ln.d))}</div>
+      <div class="rates">${rateChips(ln.r)}</div>` : `<div class="muted">${t('notInTariff')}</div>`}
+      <div class="small muted">${esc(tariffLabel())}</div>
       <div class="chk2">${t('whatCheck')}: ${t('srcTariffChk')}</div>
       <a href="${D.SRC.nbr}" target="_blank" rel="noopener">${t('openNbr')} ${I('ext').replace('<svg', '<svg width="14" height="14"')}</a></div>
     ${inf ? `<div class="src"><div class="k">${t('srcNotes')}</div><div>${esc(L(inf.note))}</div>
@@ -209,23 +243,47 @@ function openSources(code) {
     <div class="src"><div class="k">${t('srcWco')}</div><blockquote>${esc(L(inf.wco))}</blockquote>
       <div class="small muted">${t('wcoParaphrase')}</div>
       <a href="${D.SRC.wco}" target="_blank" rel="noopener">${t('openWco')}</a></div>` : `<div class="src"><div class="k">${t('srcNotes')}</div><div class="muted">${t('noNotes')}</div></div>`}
-    <div class="disc">${I('info')}<span>${t('sampleRates')}</span></div>
+    ${inf ? `<div class="small muted">${t('aiNotesNote')}</div>` : ''}
+    <div class="disc">${I('info')}<span>${rateNote()}</span></div>
   </div>`;
   d.classList.add('on'); $('#dscrim').classList.add('on');
   d.querySelector('button').focus();
 }
+function tariffLabel() { return S.tariffInfo ? S.tariffInfo.label + (S.tariffInfo.fiscalYear ? ' · ' + S.tariffInfo.fiscalYear : '') : ''; }
+function rateNote() { return officialTariff() ? t('officialRatesNote') + ' ' + tariffLabel() + '.' : t('sampleRates'); }
 function closeDrawer() { $('#drawer').classList.remove('on'); $('#dscrim').classList.remove('on'); }
 const rateChips = (r, old) => ['CD', 'SD', 'RD', 'VAT', 'AIT', 'AT'].map((k, i) => `<span class="rate">${k} ${old && old[i] !== r[i] ? `<s>${old[i]}%</s> ` : ''}<b>${r[i]}%</b></span>`).join('');
 
 /* ---------- routing ---------- */
-const PUBLIC = ['home', 'login', 'signup', 'forgot'];
-const APP = ['dashboard', 'finder', 'compare', 'costing', 'invoice', 'database', 'company', 'team'];
-const route = () => { const h = location.hash.replace('#', ''); return PUBLIC.concat(APP).includes(h) ? h : 'home'; };
+const PUBLIC = ['home', 'login', 'signup', 'forgot', 'reset', 'accept'];
+const APP = ['dashboard', 'finder', 'compare', 'costing', 'invoice', 'database', 'company', 'team', 'tariff'];
+const hashParts = () => { const h = location.hash.replace(/^#/, ''); const i = h.indexOf('?'); return { r: i < 0 ? h : h.slice(0, i), q: new URLSearchParams(i < 0 ? '' : h.slice(i + 1)) }; };
+const route = () => { const { r } = hashParts(); return PUBLIC.concat(APP).includes(r) ? r : 'home'; };
+const hashParam = k => hashParts().q.get(k) || '';
 const go = r => { if (location.hash === '#' + r) render(); else location.hash = r; };
 
+/* load data a view needs once, then paint again */
+const LOADING = new Set();
+function ensure(key, loader) {
+  if (LOADING.has(key)) return;
+  LOADING.add(key);
+  const r0 = route();
+  loader().then(() => { LOADING.delete(key); if (route() === r0) render(); })
+    .catch(e => { LOADING.delete(key); if (!(e instanceof API.ApiError && e.status === 401)) toast(errMsg(e), { bad: true }); });
+}
+function errMsg(e) {
+  if (!e) return t('errGeneric');
+  if (e.code === 'offline') return t('errOffline');
+  if (T['err_' + e.code]) return t('err_' + e.code);
+  return e.message || t('errGeneric');
+}
+
 function render() {
+  if (!S.booted) return;
   let r = route();
-  if (APP.includes(r) && !S.auth) { r = 'login'; history.replaceState(null, '', '#login'); }
+  if (APP.includes(r) && !S.auth) { sessionStorage.setItem('dd_next', location.hash); r = 'login'; history.replaceState(null, '', '#login'); }
+  if (S.auth && ['login', 'signup', 'forgot'].includes(r)) { r = 'dashboard'; history.replaceState(null, '', '#dashboard'); }
+  if (r === 'tariff' && !S.features.admin) { r = 'dashboard'; history.replaceState(null, '', '#dashboard'); }
   document.documentElement.lang = S.lang;
   document.title = 'DutyDeck · ' + t('title_' + r);
   document.body.classList.remove('nav-open');
@@ -259,7 +317,8 @@ function shell(r, body) {
     ${nav.map(ni).join('')}
     <div class="grp">${t('workspace')}</div>
     ${nav2.map(ni).join('')}
-    <div class="foot">${t('tariffVer')}<br>${t('sampleShort')}</div>
+    ${S.features.admin ? `<div class="grp">${t('adminGrp')}</div>${ni(['tariff', 'db'])}` : ''}
+    <div class="foot">${esc(S.tariffInfo ? S.tariffInfo.label : '')}${S.tariffInfo && S.tariffInfo.fiscalYear && !S.tariffInfo.label.includes(S.tariffInfo.fiscalYear) ? '<br>' + esc(S.tariffInfo.fiscalYear) : ''}</div>
   </aside>
   <div class="scrim" data-a="navClose"></div>
   <div class="main">
@@ -276,10 +335,6 @@ function shell(r, body) {
         <button class="btn ghost" data-a="umenu" aria-haspopup="true" aria-expanded="false" style="padding:0 6px"><span class="avatar">${esc(initials)}</span></button>
         <div class="pop card" hidden id="upop">
           <div style="padding:10px 12px"><b>${esc(u.name)}</b><div class="small muted">${esc(u.email)}</div></div>
-          <hr class="sep" style="margin:6px 0">
-          <div class="small muted" style="padding:4px 12px">${t('viewAs')}</div>
-          <button data-a="role" data-v="owner">${I(isOwner() ? 'check' : 'users')} ${t('owner')}</button>
-          <button data-a="role" data-v="staff">${I(!isOwner() ? 'check' : 'users')} ${t('staff')}</button>
           <hr class="sep" style="margin:6px 0">
           <a href="#company">${I('cog')} ${t('nav_company')}</a>
           <button data-a="logout">${I('out')} ${t('signOut')}</button>
@@ -298,26 +353,29 @@ function dutyTable(r) {
   <tr class="tot"><td>${t('totalIncidence')}</td><td class="n">${pct(d.tti.toFixed(2) * 1)}</td></tr></tbody></table>`;
 }
 
-function resultCard(code, conf, i, opts = {}) {
-  const ln = line(code), inf = D.info[code];
+const isSaved = code => S.saved.some(p => p.code === code);
+function resultCard(c, i) {
+  const code = c.code, conf = c.conf, ln = line(code), inf = c.info || S.info[code];
   const cls = conf >= 75 ? 'hi' : conf < 30 ? 'lo' : '';
-  const sv = S.saved.includes(code);
+  const sv = isSaved(code);
+  const title = ln ? L(ln.d) : L(c.title || ['', '']);
   return `<article class="card rc ${i === 0 ? 'top1' : ''}">
     <div class="row" style="justify-content:space-between">
       <span class="badge ${i === 0 ? 'or' : ''}">${i === 0 ? t('bestMatch') : t('option') + ' ' + (i + 1)}</span>
-      ${ln.ch ? `<span class="badge ok">${t('budgetChanged')}</span>` : ''}
+      ${ln && ln.ch ? `<span class="badge ok">${t('budgetChanged')}</span>` : ''}
+      ${!ln ? `<span class="badge">${t('notInTariffShort')}</span>` : ''}
     </div>
-    <div><div class="code">${esc(code)}</div><div class="small muted" style="margin-top:2px">${esc(L(ln.d))}</div></div>
+    <div><div class="code">${esc(code)}</div><div class="small muted" style="margin-top:2px">${esc(title)}</div></div>
     <div><div class="row small" style="justify-content:space-between;margin-bottom:6px"><span>${t('confidence')}</span><b class="num">${conf}%</b></div>
       <div class="meter ${cls}" role="meter" aria-valuenow="${conf}" aria-valuemin="0" aria-valuemax="100" aria-label="${t('confidence')}"><i style="width:${conf}%"></i></div></div>
-    ${(() => { const sp = shipmentParts(100, code, 100, 0); const dp = sp.parts.filter(p => p.k !== 'goods'); const tot = dp.reduce((a, b) => a + b.v, 0) || 1; return `<div><div class="row small" style="justify-content:space-between;margin-bottom:6px"><span>${t('dutyMix')}</span><span class="muted">${t('per100')}</span></div>${stackBar(dp, tot)}</div>`; })()}
-    ${dutyTable(ln.r)}
-    ${inf ? `<div class="why"><b>${t('whyFits')}</b><br>${esc(L(inf.why))}</div>` : ''}
-    ${opts.static ? '' : `<div class="acts">
-      <button class="btn pri sm" data-a="useCode" data-code="${code}">${I('calc')} ${t('useInCosting')}</button>
+    ${ln ? (() => { const sp = shipmentParts(100, code, 100, 0); const dp = sp.parts.filter(p => p.k !== 'goods'); const tot = dp.reduce((a, b) => a + b.v, 0) || 1; return `<div><div class="row small" style="justify-content:space-between;margin-bottom:6px"><span>${t('dutyMix')}</span><span class="muted">${t('per100')}</span></div>${stackBar(dp, tot)}</div>`; })() : ''}
+    ${ln ? dutyTable(ln.r) : `<div class="disc">${I('info')}<span>${t('notInTariff')}</span></div>${c.near && c.near.length ? `<div><div class="small muted" style="margin-bottom:6px">${t('nearCodes')}</div><div class="chips">${c.near.map(n => `<button class="chip code" data-a="sources" data-code="${esc(n.c)}" title="${esc(bn() && n.bn ? n.bn : n.en)}">${esc(n.c)}</button>`).join('')}</div></div>` : ''}`}
+    ${inf && L(inf.why) ? `<div class="why"><b>${t('whyFits')}</b><br>${esc(L(inf.why))}</div>` : ''}
+    <div class="acts">
+      ${ln ? `<button class="btn pri sm" data-a="useCode" data-code="${code}">${I('calc')} ${t('useInCosting')}</button>` : ''}
       <button class="btn sec sm" data-a="save" data-code="${code}" aria-pressed="${sv}">${I(sv ? 'saved' : 'save')} ${sv ? t('saved') : t('save')}</button>
       <button class="btn ghost sm" data-a="sources" data-code="${code}">${I('book')} ${t('sources')}</button>
-    </div>`}
+    </div>
   </article>`;
 }
 
@@ -327,8 +385,8 @@ const V = {};
 /* ---------- charts and motion helpers ---------- */
 const PART_COL = { goods: '#CFDCE0', CD: '#0F4A5E', RD: '#2F7E95', SD: '#7FB2C2', VAT: '#E8B24A', AIT: '#B98A2E', AT: '#F1D79A', charges: '#E2DDCE' };
 const PART_KEYS = ['goods', 'CD', 'RD', 'SD', 'VAT', 'AIT', 'AT', 'charges'];
-function shipmentParts(cifUsd, code, rate, charges) {
-  const cifB = r2(cifUsd * rate), av = r2(cifB * 1.01), d = duty(av, line(code).r);
+function shipmentParts(cifUsd, code, rate, charges, lk = line) {
+  const cifB = r2(cifUsd * rate), av = r2(cifB * 1.01), d = duty(av, lk(code).r);
   const v = { goods: cifB, CD: d.CD, RD: d.RD, SD: d.SD, VAT: d.VAT, AIT: d.AIT, AT: d.AT, charges: charges || 0 };
   return { parts: PART_KEYS.map(k => ({ k, c: PART_COL[k], v: v[k] })), total: r2(cifB + d.tot + (charges || 0)), tti: d.tti };
 }
@@ -341,9 +399,10 @@ function partList(parts, total) {
 }
 function areaChart(labels, series, unit) {
   const W = 640, H = 230, pl = 44, pr = 12, pt = 16, pb = 28;
-  const max = Math.ceil(Math.max(...series.flatMap(s => s.vals)) / 20) * 20;
+  const top = Math.max(...series.flatMap(s => s.vals));
+  const max = top <= 0 ? 1 : top < 5 ? Math.ceil(top) : Math.ceil(top / 20) * 20;
   const x = i => pl + i * (W - pl - pr) / (labels.length - 1), y = v => pt + (1 - v / max) * (H - pt - pb);
-  const grid = [0, .25, .5, .75, 1].map(f => `<line x1="${pl}" x2="${W - pr}" y1="${y(max * f)}" y2="${y(max * f)}" stroke="var(--line)"/><text x="${pl - 8}" y="${y(max * f) + 4}" text-anchor="end" class="ax">${Math.round(max * f)}</text>`).join('');
+  const grid = [0, .25, .5, .75, 1].map(f => `<line x1="${pl}" x2="${W - pr}" y1="${y(max * f)}" y2="${y(max * f)}" stroke="var(--line)"/><text x="${pl - 8}" y="${y(max * f) + 4}" text-anchor="end" class="ax">${max < 20 ? String(+(max * f).toFixed(2)) : Math.round(max * f)}</text>`).join('');
   const xl = labels.map((l, i) => `<text x="${x(i)}" y="${H - 8}" text-anchor="middle" class="ax">${esc(l)}</text>`).join('');
   const paths = series.map((s, si) => {
     const pts = s.vals.map((v, i) => [x(i), y(v)]);
@@ -357,8 +416,8 @@ function areaChart(labels, series, unit) {
 }
 V.home = () => {
   const rate = S.settings.rate;
-  const ex = shipmentParts(8400, '8539.52.00', rate, 35000);
-  const cmp = ['8708.30.00', '6813.81.00'].map(code => ({ code, sp: shipmentParts(8169, code, rate, 0) }));
+  const ex = shipmentParts(8400, '8539.52.00', rate, 35000, lineS);
+  const cmp = ['8708.30.00', '6813.81.00'].map(code => ({ code, sp: shipmentParts(8169, code, rate, 0, lineS) }));
   const cmax = Math.max(...cmp.map(x => x.sp.total)), cmin = Math.min(...cmp.map(x => x.sp.total));
   const plans = [['p1', '1,500', ['p1a', 'p1b', 'p1c']], ['p2', '4,900', ['p2a', 'p2b', 'p2c', 'p2d']], ['p3', '9,900', ['p3a', 'p3b', 'p3c', 'p3d']]];
   const cats = [['charger', 'Electronics', 'ইলেকট্রনিক্স', '85'], ['led', 'Lighting', 'লাইটিং', '85 · 94'], ['fabric', 'Textiles', 'বস্ত্র', '52–63'], ['brake', 'Auto parts', 'গাড়ির যন্ত্রাংশ', '87'], ['', 'Machinery', 'যন্ত্রপাতি', '84'], ['', 'Food items', 'খাদ্যপণ্য', '01–24']];
@@ -465,7 +524,7 @@ V.home = () => {
 };
 
 const authWrap = form => {
-  const ex = shipmentParts(8400, '8539.52.00', S.settings.rate, 0);
+  const ex = shipmentParts(8400, '8539.52.00', S.settings.rate, 0, lineS);
   return `<div class="auth">
   <div class="side">
     <img class="sbg" src="img/ship.jpg" alt="" width="1500" height="1000">
@@ -487,15 +546,13 @@ const authWrap = form => {
 V.login = () => authWrap(`
   <div><h1 style="font-size:32px">${t('welcomeBack')}</h1><p class="muted" style="margin-top:6px">${t('loginSub')}</p></div>
   <form data-form="login" novalidate class="grid" style="display:grid;gap:16px">
-    <label class="f">${t('email')}<input id="le" type="email" autocomplete="email" value="arif@meghnatraders.com.bd"></label>
-    <label class="f"><span class="row" style="justify-content:space-between">${t('password')}<a href="#forgot" style="font-weight:600">${t('forgot')}</a></span><input id="lp" type="password" autocomplete="current-password" value="demo1234"></label>
-    <div><div class="small muted" style="margin-bottom:6px">${t('signInAs')}</div>
-      <div class="seg" role="radiogroup"><button type="button" class="on" data-a="pickRole" data-v="owner" role="radio" aria-checked="true">${t('owner')}</button><button type="button" data-a="pickRole" data-v="staff" role="radio" aria-checked="false">${t('staff')}</button></div></div>
+    <label class="f">${t('email')}<input id="le" type="email" autocomplete="email"></label>
+    <label class="f"><span class="row" style="justify-content:space-between">${t('password')}<a href="#forgot" style="font-weight:600">${t('forgot')}</a></span><input id="lp" type="password" autocomplete="current-password"></label>
     <div class="ferr" id="lerr" role="alert"></div>
     <button class="btn pri" type="submit" id="lbtn">${t('logIn')}</button>
   </form>
   <p class="muted">${t('noAcc')} <a href="#signup">${t('createAcc')}</a></p>
-  <p class="small muted">${t('demoNote')}</p>`);
+  <p class="small muted">${t('staffJoinNote')}</p>`);
 
 V.signup = () => authWrap(`
   <div><h1 style="font-size:32px">${t('createAcc')}</h1><p class="muted" style="margin-top:6px">${t('signupSub')}</p></div>
@@ -506,7 +563,7 @@ V.signup = () => authWrap(`
     <label class="f">${t('password')}<span class="hint">${t('pwHint')}</span><input id="sp" type="password" autocomplete="new-password"></label>
     <label class="chk"><input id="sa" type="checkbox"> ${t('agree')}</label>
     <div class="ferr" id="serr" role="alert"></div>
-    <button class="btn pri" type="submit">${t('createAcc')}</button>
+    <button class="btn pri" type="submit" id="sbtn">${t('createAcc')}</button>
   </form>
   <p class="muted">${t('haveAcc')} <a href="#login">${t('logIn')}</a></p>`);
 
@@ -516,11 +573,58 @@ V.forgot = () => authWrap(`
   <form data-form="forgot" novalidate style="display:grid;gap:14px">
     <label class="f">${t('email')}<input id="fe" type="email" autocomplete="email"></label>
     <div class="ferr" id="ferr" role="alert"></div>
-    <button class="btn pri" type="submit">${t('sendLink')}</button>
+    <button class="btn pri" type="submit" id="fbtn">${t('sendLink')}</button>
   </form></div>
   <p><a href="#login">← ${t('backLogin')}</a></p>`);
 
+V.reset = () => authWrap(`
+  <div><h1 style="font-size:32px">${t('newPwH')}</h1><p class="muted" style="margin-top:6px">${t('newPwSub')}</p></div>
+  <form data-form="reset" novalidate style="display:grid;gap:14px">
+    <label class="f">${t('newPassword')}<span class="hint">${t('pwHint')}</span><input id="rp" type="password" autocomplete="new-password"></label>
+    <div class="ferr" id="rerr" role="alert"></div>
+    <button class="btn pri" type="submit" id="rbtn">${t('savePw')}</button>
+  </form>
+  <p><a href="#login">← ${t('backLogin')}</a></p>`);
+
+let INVITE = { token: '', info: null, err: '' };
+V.accept = () => {
+  const tok = hashParam('t');
+  if (INVITE.token !== tok) { INVITE = { token: tok, info: null, err: '' }; API.get('/auth/invite?t=' + encodeURIComponent(tok)).then(d => { INVITE.info = d; render(); }).catch(e => { INVITE.err = errMsg(e); render(); }); }
+  const i = INVITE.info;
+  return authWrap(INVITE.err ? `<div class="card pad" style="display:grid;gap:10px"><span style="color:var(--bad)">${I('alert').replace('<svg', '<svg width="32" height="32"')}</span><h2>${t('inviteBadH')}</h2><p class="muted">${esc(INVITE.err)}</p><a class="btn sec" href="#login">${t('logIn')}</a></div>`
+    : !i ? `<div class="sk" style="height:220px;border-radius:20px"></div>` : `
+  <div><h1 style="font-size:32px">${t('joinH')} ${esc(i.company)}</h1><p class="muted" style="margin-top:6px">${t('joinSub')} <b>${esc(i.email)}</b> · ${t(i.role)}</p></div>
+  <form data-form="accept" novalidate style="display:grid;gap:14px">
+    <label class="f">${t('fullName')}<input id="an" autocomplete="name" value="${esc(i.name)}"></label>
+    <label class="f">${t('password')}<span class="hint">${t('pwHint')}</span><input id="ap" type="password" autocomplete="new-password"></label>
+    <div class="ferr" id="aerr" role="alert"></div>
+    <button class="btn pri" type="submit" id="abtn">${t('joinBtn')}</button>
+  </form>`);
+};
+
+const skList = () => '<div style="display:grid;gap:8px;padding:12px">' + '<div class="sk" style="height:44px;border-radius:12px"></div>'.repeat(3) + '</div>';
+const emptyRow = msg => `<div class="empty" style="padding:24px"><p class="small">${esc(msg)}</p></div>`;
+function whenStr(iso) {
+  if (!iso) return '';
+  const d = new Date(iso), now = new Date();
+  const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 86400000);
+  const hm = d.toLocaleTimeString(bn() ? 'bn-BD' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
+  if (diff === 0) return t('today') + ', ' + hm;
+  if (diff === 1) return t('yesterday');
+  return d.toLocaleDateString(bn() ? 'bn-BD' : 'en-GB', { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+}
+function changeText(old, cur) {
+  const k = ['CD', 'SD', 'RD', 'VAT', 'AIT', 'AT'];
+  return k.map((n, i) => (old && Number(old[i]) !== Number(cur[i]) ? `${n} ${old[i]}% → ${cur[i]}%` : '')).filter(Boolean).join(', ');
+}
+function loadDash() {
+  if (!S.dash) ensure('dash', () => API.get('/dashboard').then(d => { S.dash = d; }));
+  if (!S.recent) ensure('recent', () => API.get('/hs/recent').then(d => { S.recent = d.searches; }));
+  if (!S.sheets) ensure('sheets', () => API.get('/costings').then(d => { S.sheets = d.costings; }));
+}
 V.dashboard = () => {
+  loadDash();
   const u = S.auth;
   const hr = new Date().getHours();
   const greet = hr < 12 ? t('gm') : hr < 17 ? t('ga') : t('ge');
@@ -534,15 +638,15 @@ V.dashboard = () => {
   <div class="dash">
     <div style="display:grid;gap:20px;align-content:start">
       <section class="card"><div class="card-h"><h3>${t('recentSearches')}</h3><a href="#finder" class="small">${t('newSearch')}</a></div>
-        <div class="list">${D.recentSearches.map(s => `<button class="li" data-a="rerun" data-code="${s.code}">${thumb(D.savedProducts.find(p => p.code === s.code)?.img)}<div class="grow"><div class="t">${esc(L(s.q))}</div><div class="small muted">${esc(L(s.when))}</div></div><span class="code">${s.code}</span><span class="badge ${s.conf >= 75 ? 'ok' : ''}">${s.conf}%</span></button>`).join('')}</div></section>
+        <div class="list">${!S.recent ? skList() : S.recent.length ? S.recent.slice(0, 5).map(s => `<button class="li" data-a="openSearch" data-id="${s.id}">${thumb(s.thumb || 'box')}<div class="grow"><div class="t">${esc(s.product ? L(s.product) || s.query.desc : s.query.desc)}</div><div class="small muted">${esc(whenStr(s.createdAt))}${s.by ? ' · ' + esc(s.by) : ''}</div></div>${s.code ? `<span class="code">${esc(s.code)}</span><span class="badge ${s.conf >= 75 ? 'ok' : ''}">${s.conf}%</span>` : ''}</button>`).join('') : emptyRow(t('noSearches'))}</div></section>
       <section class="card"><div class="card-h"><h3>${t('recentCostings')}</h3><a href="#costing" class="small">${t('openSheet')}</a></div>
-        <div class="list">${D.recentCostings.map(c => `<a class="li" href="#costing"><span class="thumb">${I('calc')}</span><div class="grow"><div class="t">${esc(L(c.name))}</div><div class="small muted">${c.items} ${t('items')} · ${esc(L(c.when))}</div></div><b class="num">${tk(c.total)}</b></a>`).join('')}</div></section>
+        <div class="list">${!S.sheets ? skList() : S.sheets.length ? S.sheets.slice(0, 5).map(c => `<button class="li" data-a="openSheet" data-id="${c.id}"><span class="thumb">${I('calc')}</span><div class="grow"><div class="t">${esc(c.name)}</div><div class="small muted">${c.items} ${t('items')} · ${esc(whenStr(c.updatedAt))}${c.by ? ' · ' + esc(c.by) : ''}</div></div><b class="num">${tk(c.total)}</b></button>`).join('') : emptyRow(t('noSheets'))}</div></section>
     </div>
     <div style="display:grid;gap:20px;align-content:start">
       <section class="card"><div class="card-h"><h3>${t('savedProducts')}</h3><span class="badge">${S.saved.length}</span></div>
-        <div class="list">${S.saved.length ? S.saved.map(code => { const p = D.savedProducts.find(x => x.code === code); const ln = line(code); return `<button class="li" data-a="sources" data-code="${code}">${thumb(p ? p.img : 'box')}<div class="grow"><div class="t">${esc(p ? L(p.name) : L(ln.d))}</div><div class="small muted code">${code}</div></div><span class="small muted">${t('tti')} ${pct(tti(ln.r).toFixed(1) * 1)}</span></button>`; }).join('') : `<div class="empty" style="padding:28px"><p class="small">${t('noSaved')}</p></div>`}</div></section>
-      <section class="card"><div class="card-h"><h3>${t('tariffUpdates')}</h3><span class="badge or">${t('budget')}</span></div>
-        <div class="list">${D.tariffUpdates.map(u2 => `<a class="li" href="#database" data-a="dbChanged"><div class="grow"><div class="t" style="white-space:normal">${esc(L(u2.t))}</div><div class="small muted code">${u2.code}</div></div>${I('arrow').replace('<svg', '<svg width="18" height="18"')}</a>`).join('')}</div></section>
+        <div class="list">${S.saved.length ? S.saved.map(p => { const ln = line(p.code); return `<button class="li" data-a="sources" data-code="${esc(p.code)}">${thumb(p.img || 'box')}<div class="grow"><div class="t">${esc(p.name || (ln ? L(ln.d) : p.code))}</div><div class="small muted code">${esc(p.code)}</div></div>${ln ? `<span class="small muted">${t('tti')} ${pct(tti(ln.r).toFixed(1) * 1)}</span>` : ''}</button>`; }).join('') : `<div class="empty" style="padding:28px"><p class="small">${t('noSaved')}</p></div>`}</div></section>
+      <section class="card"><div class="card-h"><h3>${t('tariffUpdates')}</h3><span class="badge or">${officialTariff() ? t('budget') : t('sampleData')}</span></div>
+        <div class="list">${!S.dash ? skList() : S.dash.updates.length ? S.dash.updates.map(u2 => `<a class="li" href="#database" data-a="dbChanged"><div class="grow"><div class="t" style="white-space:normal">${esc(L(u2.d))}</div><div class="small muted"><span class="code">${esc(u2.code)}</span> · ${esc(changeText(u2.p, u2.r))}</div></div>${I('arrow').replace('<svg', '<svg width="18" height="18"')}</a>`).join('') : emptyRow(t('noUpdates'))}</div></section>
     </div>
   </div>`;
 };
@@ -553,7 +657,12 @@ function dashCharts() {
   S.rows.forEach(r => { const c = calcRow(r); if (!c) return; comp.goods += c.cifB; ['CD', 'RD', 'SD', 'VAT', 'AIT', 'AT'].forEach(k => { comp[k] += c[k]; }); comp.charges += c.charges; });
   const parts = PART_KEYS.map(k => ({ k, c: PART_COL[k], v: r2(comp[k]) }));
   const avgTti = tt.cifB ? tt.tot / (tt.cifB * 1.01) * 100 : 0;
-  const months = bn() ? ['জুল', 'আগ', 'সেপ', 'অক্টো', 'নভে', 'ডিসে'] : ['Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const now = new Date();
+  const mk = Array.from({ length: 6 }, (_, i) => new Date(now.getFullYear(), now.getMonth() - 5 + i, 1));
+  const months = mk.map(d => d.toLocaleDateString(bn() ? 'bn-BD' : 'en-GB', { month: 'short' }));
+  const tr = S.dash ? S.dash.trend : [];
+  const val = (d, k) => { const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); const x = tr.find(y => y.month === key); return x ? Math.round(x[k] / 1000) / 100 : 0; };
+  const hasTrend = tr.some(x => x.landed > 0);
   return `<div class="kpis">
     <div class="card kpi"><span class="small muted">${t('kLanded')}</span><b class="num" data-count="${tt.landed}" data-fmt="tk">${tk(tt.landed)}</b><span class="small muted">${t('kLandedSub')}</span></div>
     <div class="card kpi"><span class="small muted">${t('dutiesTaxes')}</span><b class="num" data-count="${tt.tot}" data-fmt="tk">${tk(tt.tot)}</b><span class="small muted">${t('kDutySub')}</span></div>
@@ -561,17 +670,19 @@ function dashCharts() {
     <div class="card kpi"><span class="small muted">${t('kRows')}</span><b class="num" data-count="${S.rows.length}" data-fmt="int">${S.rows.length}</b><span class="small muted">${t('kRowsSub')}</span></div>
   </div>
   <div class="charts2">
-    <section class="card pad"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h3>${t('trendH')}</h3><span class="badge">${t('sampleData')}</span></div>
-      ${areaChart(months, [{ name: t('landedCost'), c: '#0F4A5E', vals: [64, 79, 71, 92, 104, 118] }, { name: t('dutiesTaxes'), c: '#E8B24A', vals: [18, 23, 20, 27, 31, 36] }], t('lakh'))}
+    <section class="card pad"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h3>${t('trendH')}</h3><span class="badge">${t('fromSheets')}</span></div>
+      ${!S.dash ? '<div class="sk" style="height:230px;border-radius:14px"></div>' : hasTrend ? areaChart(months, [{ name: t('landedCost'), c: '#0F4A5E', vals: mk.map(d => val(d, 'landed')) }, { name: t('dutiesTaxes'), c: '#E8B24A', vals: mk.map(d => val(d, 'duty')) }], t('lakh')) : `<div class="empty" style="padding:40px 12px"><p class="small">${t('noTrend')}</p></div>`}
       <p class="small muted" style="margin-top:4px">${t('lakhNote')}</p></section>
     <section class="card pad"><h3 style="margin-bottom:14px">${t('whereH')}</h3>
       ${tt.landed ? `<div class="mix"><div class="mixtop"><b class="num">${(tt.tot / tt.landed * 100).toFixed(1)}%</b><span class="small muted">${t('taxShare')}</span></div>${stackBar(parts, tt.landed)}${partList(parts, tt.landed)}</div>` : `<p class="muted">${t('noRowsP')}</p>`}</section>
   </div>`;
 }
 
+const ORIGINS = ['China', 'India', 'Vietnam', 'Thailand', 'Turkey', 'Japan', 'South Korea', 'Malaysia', 'Indonesia', 'Singapore', 'Pakistan', 'UAE', 'USA', 'United Kingdom', 'Germany', 'Italy', 'Other'];
 V.finder = () => {
   const f = S.finder;
   return pageHead(t('nav_finder'), t('finderSub')) + `
+  ${S.features.ai ? '' : `<div class="lock" style="margin-bottom:20px">${I('alert')}<div><b>${t('aiOffH')}</b><div class="small muted">${isOwner() ? t('aiOffOwner') : t('aiOffStaff')}</div></div></div>`}
   <div class="finder">
     <section class="card pad" style="display:grid;gap:16px;align-content:start">
       <div id="drop" class="drop" data-a="pick" tabindex="0" role="button" aria-label="${t('uploadImg')}">
@@ -582,9 +693,9 @@ V.finder = () => {
       <div class="grid3">
         <label class="f">${t('material')}<input id="fmat" data-in="fmat" value="${esc(f.mat)}" placeholder="${t('optional')}"></label>
         <label class="f">${t('use')}<input id="fuse" data-in="fuse" value="${esc(f.use)}" placeholder="${t('optional')}"></label>
-        <label class="f">${t('origin')}<select id="forg" data-ch="forg">${D.origins.map(o => `<option ${o === f.origin ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
+        <label class="f">${t('origin')}<select id="forg" data-ch="forg">${ORIGINS.map(o => `<option ${o === f.origin ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
       </div>
-      <div class="ferr" id="ferr2" role="alert">${esc(f.err)}</div>
+      <div class="ferr" id="ferr2" role="alert">${f.status === 'error' ? '' : esc(f.err)}</div>
       <div class="row"><button class="btn pri" data-a="find" ${f.status === 'loading' ? 'disabled' : ''}>${I('search')} ${t('findCodes')}</button><button class="btn ghost" data-a="clearFinder">${t('clear')}</button></div>
       <div><div class="small muted" style="margin-bottom:8px">${t('trySample')}</div><div class="chips">${D.samples.map(s => `<button class="chip" data-a="sample" data-v="${s.key}">${esc(L(s.label))}</button>`).join('')}</div></div>
     </section>
@@ -606,26 +717,30 @@ function finderResults() {
       <div class="lstep ${f.step === 3 ? 'on' : ''}"><span class="dot"></span>${t('load3')}</div>
     </div>
     <div class="skgrid">${'<div class="sk skcard"></div>'.repeat(3)}</div></section>`;
-  if (f.status === 'empty') return `<section class="card empty">${I('search')}<h3>${t('noMatchH')}</h3><p>${t(f.imgOnly ? 'imgOnlyP' : 'noMatchP')}</p><div class="chips" style="justify-content:center">${D.samples.map(s => `<button class="chip" data-a="sample" data-v="${s.key}">${esc(L(s.label))}</button>`).join('')}</div></section>`;
   if (f.status === 'error') return `<section class="card empty">${I('alert')}<h3>${t('errH')}</h3><p>${esc(f.err)}</p><button class="btn sec" data-a="find">${t('retry')}</button></section>`;
-  const set = D.finderSets[f.set];
-  return `<div class="ph" style="margin-bottom:16px"><div><h2>${t('resultsFor')} “${esc(L(set.product))}”</h2><p>${set.c.length} ${t('possibleCodes')} · ${t('origin')}: ${esc(f.origin)}</p></div>
-    <div class="row"><button class="btn sec" data-a="compareSet">${I('scale')} ${t('compareThese')}</button></div></div>
-    <div class="disc" style="margin-bottom:16px">${I('alert')}<span>${t('disclaimer')}</span></div>
-    <div class="results">${set.c.map(([code, conf], i) => resultCard(code, conf, i)).join('')}</div>`;
+  const res = f.result;
+  if (!res) return '';
+  const qs = res.questions && res.questions.length ? `<div class="disc" style="margin-bottom:16px">${I('info')}<span><b>${t('needMoreH')}</b><br>${res.questions.map(q => esc(L(q))).join('<br>')}</span></div>` : '';
+  if (res.status === 'not_a_product' || !res.candidates.length) return `<section class="card empty">${I('search')}<h3>${t('noMatchH')}</h3><p>${t(res.status === 'not_a_product' ? 'notProductP' : 'noMatchP')}</p>${qs}</section>`;
+  const comparable = res.candidates.filter(c => line(c.code)).length;
+  return `<div class="ph" style="margin-bottom:16px"><div><h2>${t('resultsFor')} “${esc(L(res.product) || f.desc)}”</h2><p>${res.candidates.length} ${t('possibleCodes')} · ${t('origin')}: ${esc((res.query && res.query.origin) || f.origin)}</p></div>
+    <div class="row">${comparable > 1 ? `<button class="btn sec" data-a="compareSet">${I('scale')} ${t('compareThese')}</button>` : ''}</div></div>
+    ${qs}
+    <div class="disc" style="margin-bottom:16px">${I('alert')}<span>${t('disclaimer')} ${rateNote()}</span></div>
+    <div class="results">${res.candidates.map((c, i) => resultCard(c, i)).join('')}</div>`;
 }
 
 V.compare = () => {
   const c = S.compare;
   const rate = S.settings.rate;
-  const rows = c.codes.map(code => {
+  const rows = c.codes.filter(code => line(code)).map(code => {
     const ln = line(code);
     const av = r2(c.value * rate * 1.01);
     const d = duty(av, ln.r);
     const landed = r2(c.value * rate + d.tot);
     return { code, ln, av, d, landed, pp: c.qty > 0 ? landed / c.qty : 0 };
   });
-  const valid = c.value > 0 && c.qty > 0;
+  const valid = c.value > 0 && c.qty > 0 && rows.length > 0;
   const max = Math.max(...rows.map(r => r.landed));
   const best = Math.min(...rows.map(r => r.landed));
   return pageHead(t('nav_compare'), t('compareSub'), `<button class="btn sec" data-a="go" data-v="finder">${I('search')} ${t('newSearch')}</button>`) + `
@@ -635,8 +750,13 @@ V.compare = () => {
       <label class="f">${t('qty')}<input id="cq" type="number" min="0" step="1" data-in="cq" value="${c.qty}" class="${c.qty > 0 ? '' : 'err'}"></label>
       <div class="small muted">${t('rateUsed')}: <b class="num">${bdt(rate)}</b> BDT/USD · ${t('landing1')}</div>
     </div>
+    <form data-form="addCmp" class="row" style="margin-top:14px;gap:8px" novalidate>
+      ${rows.map(r => `<span class="chip code" style="display:inline-flex;align-items:center;gap:6px">${esc(r.code)}<button type="button" class="btn ghost" style="min-height:0;padding:0 2px" data-a="rmCmp" data-code="${esc(r.code)}" aria-label="${t('remove')} ${esc(r.code)}">${I('x').replace('<svg', '<svg width="14" height="14"')}</button></span>`).join('')}
+      <label class="sr" for="cmpAdd">${t('addCode')}</label><input id="cmpAdd" placeholder="${t('addCodePh')}" style="width:180px;min-height:38px" autocomplete="off">
+      <button class="btn sec sm" type="submit">${I('plus')} ${t('addCode')}</button>
+    </form>
   </section>
-  ${!valid ? `<section class="card empty">${I('alert')}<h3>${t('fixInputs')}</h3><p>${t('fixInputsP')}</p></section>` : `
+  ${!rows.length ? `<section class="card empty">${I('scale')}<h3>${t('cmpEmptyH')}</h3><p>${t('cmpEmptyP')}</p><a class="btn pri" href="#finder">${t('nav_finder')}</a></section>` : !valid ? `<section class="card empty">${I('alert')}<h3>${t('fixInputs')}</h3><p>${t('fixInputsP')}</p></section>` : `
   <div class="grid2" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));margin-bottom:20px">
     <section class="card pad"><h3 style="margin-bottom:6px">${t('landedByCode')}</h3><p class="small muted" style="margin-bottom:18px">${t('sameShipment')}</p>
       <div class="bars">${rows.map(r => `<div class="bar ${r.landed === best ? 'best' : ''}"><span class="code small">${r.code}</span><div class="tr"><i style="width:${(r.landed / max * 100).toFixed(1)}%"></i></div><span class="v num small" style="text-align:right"><b>${tk(r.landed)}</b></span></div>`).join('')}</div>
@@ -651,8 +771,8 @@ V.compare = () => {
     <thead><tr><th>${t('hsCode')}</th><th class="n">${t('av')}</th><th class="n">CD</th><th class="n">SD</th><th class="n">RD</th><th class="n">VAT</th><th class="n">AIT</th><th class="n">AT</th><th class="n">${t('totalTax')}</th><th class="n">${t('landedCost')}</th></tr></thead>
     <tbody>${rows.map(r => `<tr><td><b class="code">${r.code}</b></td><td class="n">${bdt(r.av)}</td><td class="n">${bdt(r.d.CD)}</td><td class="n">${bdt(r.d.SD)}</td><td class="n">${bdt(r.d.RD)}</td><td class="n">${bdt(r.d.VAT)}</td><td class="n">${bdt(r.d.AIT)}</td><td class="n">${bdt(r.d.AT)}</td><td class="n"><b>${bdt(r.d.tot)}</b></td><td class="n"><b>${bdt(r.landed)}</b></td></tr>`).join('')}</tbody>
   </table></div>`}
-  <div class="ph"><div><h2>${t('guideH')}</h2><p>${t('guideSub')}</p></div></div>
-  <div class="guide">${rows.map(r => { const inf = D.info[r.code]; if (!inf) return ''; return `<section class="card pad" style="display:grid;gap:16px">
+  ${rows.some(r => S.info[r.code] && S.info[r.code].steps) ? `<div class="ph"><div><h2>${t('guideH')}</h2><p>${t('guideSub')}</p></div></div>` : ''}
+  <div class="guide">${rows.map(r => { const inf = S.info[r.code]; if (!inf || !inf.steps) return ''; return `<section class="card pad" style="display:grid;gap:16px">
     <div class="row" style="justify-content:space-between"><div><h3 class="code">${r.code}</h3><div class="small muted">${esc(L(r.ln.d))}</div></div><button class="btn ghost sm" data-a="sources" data-code="${r.code}">${I('book')} ${t('sources')}</button></div>
     <div class="grid2" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:24px">
       <div style="display:grid;gap:12px;align-content:start"><h4>${t('toFallUnder')}</h4>${inf.steps.map((s, i) => `<div class="gstep"><span class="k">${i + 1}</span><div>${esc(L(s))}</div></div>`).join('')}</div>
@@ -668,6 +788,14 @@ V.costing = () => {
     <button class="btn sec" data-a="addRow">${I('plus')} ${t('addRow')}</button>
     <button class="btn sec" data-a="genInv" data-v="CI" ${S.rows.length ? '' : 'disabled'}>${I('file')} ${t('genInvoice')}</button>
     <button class="btn pri" data-a="genInv" data-v="PI" ${S.rows.length ? '' : 'disabled'}>${I('file')} ${t('genPI')}</button>`) + `
+  <div class="row" style="margin-bottom:14px;gap:10px">
+    <label class="sr" for="sheetName">${t('sheetName')}</label>
+    <input id="sheetName" data-in="sheetName" value="${esc(S.sheet.name)}" placeholder="${t('sheetNamePh')}" style="flex:1;min-width:200px;max-width:380px;min-height:40px">
+    <span class="small muted" id="sstat" aria-live="polite">${sheetStatus()}</span>
+    <div class="sp"></div>
+    <button class="btn ghost sm" data-a="sheetList">${I('db')} ${t('allSheets')}</button>
+    <button class="btn ghost sm" data-a="newSheet">${I('plus')} ${t('newSheet')}</button>
+  </div>
   ${S.rows.length ? `
   <div class="totals" id="tots">${totCards(tt)}</div>
   <div class="row small muted" style="margin-bottom:12px;gap:16px">
@@ -696,15 +824,15 @@ function costRow(r, i) {
   const e = k => err.includes(k) ? 'err' : '';
   const num = (k, cls, step = '0.01', dis = false) => `<input type="number" class="${cls} ${e(k)}" data-r="${r.id}" data-k="${k}" value="${r[k]}" step="${step}" min="0" ${dis ? 'disabled' : ''} aria-label="${t(k === 'ins' ? 'insurance' : k === 'rate' ? 'exRate' : k === 'lc' ? 'lcCharge' : k === 'cnf' ? 'cnfCharge' : k === 'other' ? 'otherCost' : k === 'price' ? 'unitPrice' : k)}">`;
   const codes = Array.from(new Set(r.cands.concat([r.code])));
-  const others = D.lines.filter(l => !codes.includes(l.code));
+  const others = TAR.lines.filter(l => !codes.includes(l.code) && l.code.slice(0, 4) === r.code.slice(0, 4)).slice(0, 40);
   const c = calcRow(r);
   const cell = (k, cls = '') => `<td class="c ${cls}" data-c="${k}">${c ? bdt(c[k]) : '—'}</td>`;
   return `<tr data-row="${r.id}" class="${S.sel === r.id ? 'sel' : ''}">
     <td class="stick"><div class="row" style="flex-wrap:nowrap;gap:8px"><button class="thumbbtn" data-a="rowImg" data-r="${r.id}" aria-label="${t('rowImage')}">${thumb(r.img)}</button>
       <div><input class="w3 ${e('name')}" data-r="${r.id}" data-k="name" value="${esc(r.name)}" aria-label="${t('product')}"><div class="rowerr" data-err="${r.id}">${err.length ? t('fixRow') : ''}</div></div></div></td>
-    <td><select class="w3" data-r="${r.id}" data-k="code" aria-label="${t('hsCode')}"><optgroup label="${t('candidates')}">${codes.map(cd => `<option ${cd === r.code ? 'selected' : ''}>${cd}</option>`).join('')}</optgroup><optgroup label="${t('allCodes')}">${others.map(l => `<option>${l.code}</option>`).join('')}</optgroup></select></td>
+    <td><select class="w3" data-r="${r.id}" data-k="code" aria-label="${t('hsCode')}"><optgroup label="${t('candidates')}">${codes.map(cd => `<option ${cd === r.code ? 'selected' : ''}>${cd}</option>`).join('')}</optgroup>${others.length ? `<optgroup label="${t('sameHeading')}">${others.map(l => `<option>${l.code}</option>`).join('')}</optgroup>` : ''}<option value="__other">${t('otherCode')}</option></select></td>
     <td>${num('qty', 'w2', '1')}</td>
-    <td><select class="w2" data-r="${r.id}" data-k="unit" aria-label="${t('unit')}">${['pcs', 'm', 'kg', 'set', 'pair', 'carton'].map(u => `<option ${u === r.unit ? 'selected' : ''}>${u}</option>`).join('')}</select></td>
+    <td><select class="w2" data-r="${r.id}" data-k="unit" aria-label="${t('unit')}">${Array.from(new Set(['pcs', 'm', 'kg', 'set', 'pair', 'carton', r.unit].filter(Boolean))).map(u => `<option ${u === r.unit ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></td>
     <td>${num('price', 'w2')}</td>
     <td><select class="w2" data-r="${r.id}" data-k="term" aria-label="${t('term')}">${['FOB', 'CFR', 'CIF'].map(u => `<option ${u === r.term ? 'selected' : ''}>${u}</option>`).join('')}</select></td>
     <td>${num('freight', 'w2', '0.01', r.term !== 'FOB')}</td>
@@ -743,7 +871,7 @@ function updateSide() {
   const box = $('#sidep'); if (!box) return;
   const r = S.rows.find(x => x.id === S.sel) || S.rows[0];
   if (!r) { box.innerHTML = ''; return; }
-  const codes = Array.from(new Set(r.cands.concat([r.code])));
+  const codes = Array.from(new Set(r.cands.concat([r.code]))).filter(c => c === r.code || line(c));
   const opts = codes.map(code => ({ code, c: calcRow(r, code) }));
   const cur = opts.find(o => o.code === r.code);
   const ok = opts.every(o => o.c);
@@ -761,7 +889,16 @@ function updateSide() {
   <section class="card pad small" style="display:grid;gap:8px"><b>${t('howCalc')}</b><span class="muted">${t('calcRule')}</span></section>`;
 }
 
+function nextInvNo(type) {
+  const pre = (type === 'PI' ? 'PI' : 'INV') + '-' + new Date().getFullYear() + '-';
+  let n = 0;
+  (S.invList || []).forEach(i => { if (i.no.toUpperCase().startsWith(pre)) { const k = parseInt(i.no.slice(pre.length), 10); if (k > n) n = k; } });
+  return pre + String(n + 1).padStart(4, '0');
+}
+const invJson = () => JSON.stringify(S.inv);
+const invDirty = () => !!S.inv && invJson() !== S.invSavedJson;
 V.invoice = () => {
+  if (!S.invList) ensure('invList', () => API.get('/invoices').then(d => { S.invList = d.invoices; if (S.inv && !S.invId && !S.invTouched) { S.inv.no = nextInvNo(S.inv.type); } }));
   if (!S.inv) {
     if (!S.rows.length) return pageHead(t('nav_invoice'), t('invSub')) + `<section class="card empty">${I('file')}<h3>${t('noInvH')}</h3><p>${t('noInvP')}</p><a class="btn pri" href="#costing">${t('nav_costing')}</a></section>`;
     S.inv = buildInv('PI');
@@ -769,9 +906,12 @@ V.invoice = () => {
   const v = S.inv;
   const fld = (id, label, val, type = 'text') => `<label class="f">${label}<input id="${id}" data-inv="${id}" type="${type}" value="${esc(val)}"></label>`;
   return pageHead(t('nav_invoice'), t('invSub'), `
+    <button class="btn ghost" data-a="invList">${I('db')} ${t('savedInvoices')}</button>
     <button class="btn sec" data-a="refreshInv">${I('undo')} ${t('refill')}</button>
     <button class="btn sec" data-a="copyInv">${I('copy')} ${t('copyText')}</button>
+    <button class="btn sec" data-a="saveInv" id="saveInvBtn">${I('save')} ${S.invId ? t('saveChanges') : t('saveInvoice')}</button>
     <button class="btn pri" data-a="pdf" id="pdfbtn">${I('download')} ${t('downloadPdf')}</button>`) + `
+  <p class="small muted" id="invstat" style="margin:-8px 0 14px">${invStatus()}</p>
   <div class="inv">
     <div class="ed">
       <details class="blk" open><summary>${t('document')}</summary><div class="b">
@@ -790,7 +930,7 @@ V.invoice = () => {
       <details class="blk" open><summary>${t('pricing')}</summary><div class="b">
         <label class="f">${t('priceBasis')}<select id="basis" data-inv="basis"><option value="landed" ${v.basis === 'landed' ? 'selected' : ''}>${t('basisLanded')}</option><option value="usd" ${v.basis === 'usd' ? 'selected' : ''}>${t('basisUsd')}</option></select></label>
         ${v.basis === 'landed' ? fld('margin', t('margin'), v.margin, 'number') : ''}
-        <p class="small muted">${t('itemsFrom')} (${S.rows.length})</p>
+        <p class="small muted">${t('itemsFrom')} (${(v.rows || []).length})</p>
       </div></details>
       <details class="blk"><summary>${t('terms')}</summary><div class="b">
         <div class="grid2">${fld('incoterm', 'Incoterm', v.incoterm)}${fld('payment', t('payment'), v.payment)}</div>
@@ -815,18 +955,18 @@ function miniTpl(k) {
 function buildInv(type) {
   const s = S.settings;
   return {
-    type, tpl: 'classic', no: (type === 'PI' ? 'PI' : 'INV') + '-2026-' + String(140 + Math.floor(Math.random() * 50)).padStart(4, '0'),
+    type, tpl: 'classic', no: nextInvNo(type), rows: clone(S.rows), costingId: S.sheet.id,
     date: todayStr(), valid: todayStr(type === 'PI' ? 15 : 30),
     sName: s.company, sAddr: s.address, sBin: s.bin, sPhone: s.phone, logo: s.logo || '',
-    bName: 'Rupsha Electric House', bAddr: '142 Nawabpur Road, Dhaka 1100', bBin: '000987654-0202',
+    bName: '', bAddr: '', bBin: '',
     basis: 'landed', margin: 12, incoterm: 'Delivered, Dhaka', payment: '50% advance, balance on delivery', pol: 'Chattogram Port', pod: 'Dhaka warehouse', shipment: 'Within 10 days of order confirmation',
     notes: 'Prices include customs duty and VAT paid at import. Quote valid for the period stated above.',
-    bank: 'Eastern Bank PLC, Agrabad Branch', acc: '1041-060-123456', swift: 'EBLDBDDH', signer: S.auth ? S.auth.name : 'Arif Hossain', signTitle: 'Managing Director', sig: ''
+    bank: '', acc: '', swift: '', signer: S.auth ? S.auth.name : '', signTitle: isOwner() ? 'Proprietor' : '', sig: ''
   };
 }
 function invItems() {
   const v = S.inv;
-  return S.rows.map(r => {
+  return (v.rows || []).map(r => {
     const c = calcRow(r);
     const unitPrice = v.basis === 'usd' ? r.price : (c ? r2(c.pp * (1 + (Number(v.margin) || 0) / 100)) : 0);
     return { name: r.name, code: r.code, qty: r.qty, unit: r.unit, price: unitPrice, amt: r2(unitPrice * r.qty) };
@@ -840,8 +980,8 @@ function a4() {
   const ttl = v.type === 'PI' ? 'PROFORMA INVOICE' : 'COMMERCIAL INVOICE';
   const logo = v.logo ? `<img class="lg" src="${esc(v.logo)}" alt="">` : `<div style="display:flex;align-items:center;gap:8px;font-weight:800;font-size:16px">${LOGO.replace('<svg', '<svg width="30" height="30"')}<span>${esc(v.sName)}</span></div>`;
   const party = `<div class="pp">
-    <div><div class="lbl">FROM</div><b>${esc(v.sName)}</b><div>${esc(v.sAddr)}</div><div>BIN: ${esc(v.sBin)} · ${esc(v.sPhone)}</div></div>
-    <div><div class="lbl">${v.type === 'PI' ? 'TO' : 'BILL TO'}</div><b>${esc(v.bName)}</b><div>${esc(v.bAddr)}</div><div>BIN: ${esc(v.bBin)}</div></div></div>`;
+    <div><div class="lbl">FROM</div><b>${esc(v.sName)}</b><div>${esc(v.sAddr)}</div><div>${[v.sBin ? 'BIN: ' + esc(v.sBin) : '', esc(v.sPhone)].filter(Boolean).join(' · ')}</div></div>
+    <div><div class="lbl">${v.type === 'PI' ? 'TO' : 'BILL TO'}</div><b>${esc(v.bName)}</b><div>${esc(v.bAddr)}</div>${v.bBin ? `<div>BIN: ${esc(v.bBin)}</div>` : ''}</div></div>`;
   const meta = `<div style="text-align:right"><div class="ttl ${v.tpl === 'modern' ? '' : ''}">${ttl}</div><div style="margin-top:6px">No. <b>${esc(v.no)}</b></div><div>Date: ${esc(niceDate(v.date))}</div><div>${v.type === 'PI' ? 'Valid until' : 'Due date'}: ${esc(niceDate(v.valid))}</div></div>`;
   const table = `<table><thead><tr><th>#</th><th>Description of goods</th><th>HS code</th><th class="n">Qty</th><th class="n">Unit price (${cur})</th><th class="n">Amount (${cur})</th></tr></thead>
     <tbody>${items.map((it, i) => `<tr><td>${i + 1}</td><td>${esc(it.name)}</td><td style="white-space:nowrap">${esc(it.code)}</td><td class="n">${nf0.format(it.qty)} ${esc(it.unit)}</td><td class="n">${cur === 'USD' ? nfU.format(it.price) : bdt(it.price)}</td><td class="n">${cur === 'USD' ? nfU.format(it.amt) : bdt(it.amt)}</td></tr>`).join('')}</tbody></table>`;
@@ -865,20 +1005,25 @@ function refreshA4() { const w = $('#a4wrap'); if (w) { w.innerHTML = a4(); fitA
 
 V.database = () => {
   const q = S.db.q.trim().toLowerCase();
-  let list = D.lines.filter(l => {
+  const present = new Set(TAR.lines.map(l => l.code.slice(0, 2)));
+  const secs = HS.sections.map(s => ({ ...s, chapters: s.chapters.filter(c => present.has(c)) })).filter(s => s.chapters.length);
+  const chName = c => HS.chapters[c] || [t('chapter') + ' ' + c, t('chapter') + ' ' + c];
+  const q2 = q.replace(/[.\s]/g, '');
+  let list = TAR.lines.filter(l => {
     if (S.db.changed && !l.ch) return false;
     if (S.db.chap && l.code.slice(0, 2) !== S.db.chap) return false;
-    if (S.db.sec && !S.db.chap) { const sc = D.sections.find(s => s.id === S.db.sec); if (!sc.chapters.includes(l.code.slice(0, 2))) return false; }
+    if (S.db.sec && !S.db.chap) { const sc = secs.find(s => s.id === S.db.sec); if (!sc || !sc.chapters.includes(l.code.slice(0, 2))) return false; }
     if (!q) return true;
-    return l.code.replace(/\./g, '').includes(q.replace(/\./g, '')) || l.d[0].toLowerCase().includes(q) || l.d[1].includes(q);
+    return (q2 && l.code.replace(/\./g, '').includes(q2)) || l.d[0].toLowerCase().includes(q) || l.d[1].includes(q);
   });
-  const crumb = S.db.chap ? `${t('chapter')} ${S.db.chap} · ${L(D.chapters[S.db.chap])}` : S.db.sec ? `${t('section')} ${S.db.sec} · ${L(D.sections.find(s => s.id === S.db.sec).name)}` : t('allSections');
-  return pageHead(t('nav_database'), t('dbSub'), `<span class="badge or">${t('tariffVer')}</span>`) + `
+  const secObj = secs.find(s => s.id === S.db.sec);
+  const crumb = S.db.chap ? `${t('chapter')} ${S.db.chap} · ${L(chName(S.db.chap))}` : secObj ? `${t('section')} ${secObj.id} · ${L(secObj.name)}` : t('allSections');
+  return pageHead(t('nav_database'), t('dbSub'), `<span class="badge or">${esc(S.tariffInfo ? S.tariffInfo.label : '')}</span>`) + `
   <div class="dbl">
     <nav class="card tree" aria-label="${t('browse')}">
       <button class="${!S.db.sec ? 'on' : ''}" data-a="dbAll"><span class="sid">—</span>${t('allSections')}</button>
-      ${D.sections.map(s => `<button class="${S.db.sec === s.id && !S.db.chap ? 'on' : ''}" data-a="dbSec" data-v="${s.id}" aria-expanded="${S.openSec === s.id}"><span class="sid">${s.id}</span><span>${esc(L(s.name))}</span></button>
-        ${S.openSec === s.id ? s.chapters.map(c => `<button class="ch ${S.db.chap === c ? 'on' : ''}" data-a="dbChap" data-v="${c}"><span class="sid">${c}</span><span>${esc(L(D.chapters[c]))}</span></button>`).join('') : ''}`).join('')}
+      ${secs.map(s => `<button class="${S.db.sec === s.id && !S.db.chap ? 'on' : ''}" data-a="dbSec" data-v="${s.id}" aria-expanded="${S.openSec === s.id}"><span class="sid">${s.id}</span><span>${esc(L(s.name))}</span></button>
+        ${S.openSec === s.id ? s.chapters.map(c => `<button class="ch ${S.db.chap === c ? 'on' : ''}" data-a="dbChap" data-v="${c}"><span class="sid">${c}</span><span>${esc(L(chName(c)))}</span></button>`).join('') : ''}`).join('')}
     </nav>
     <div style="display:grid;gap:16px;align-content:start">
       <div class="row">
@@ -887,15 +1032,15 @@ V.database = () => {
         <label class="chk"><input type="checkbox" id="dbch" data-ch="dbch" ${S.db.changed ? 'checked' : ''}> ${t('changedOnly')}</label>
       </div>
       <div class="small muted">${esc(crumb)} · <span id="dbcount">${list.length}</span> ${t('lines')}</div>
-      <div id="dblist">${dbTable(list)}</div>
-      <div class="disc">${I('info')}<span>${t('sampleRates')}</span></div>
+      <div id="dblist">${dbTable(list.slice(0, S.db.limit))}${list.length > S.db.limit ? `<div class="row" style="justify-content:center;margin-top:12px"><button class="btn sec" data-a="dbMore">${t('showMore')} (${list.length - S.db.limit})</button></div>` : ''}</div>
+      <div class="disc">${I('info')}<span>${rateNote()}</span></div>
     </div>
   </div>`;
 };
 function dbTable(list) {
   if (!list.length) return `<section class="card empty">${I('db')}<h3>${t('noLinesH')}</h3><p>${t('noLinesP')}</p><button class="btn sec" data-a="dbReset">${t('clearFilters')}</button></section>`;
   return `<div class="tw"><table class="stack"><thead><tr><th>${t('hsCode')}</th><th>${t('description')}</th><th>${t('rates')}</th><th class="n">${t('tti')}</th><th></th></tr></thead><tbody>
-    ${list.map(l => `<tr><td><b class="code">${l.code}</b><div class="small muted">${t('unit')}: ${l.u}</div></td><td style="min-width:220px">${esc(L(l.d))}${l.ch ? `<div style="margin-top:4px"><span class="badge ok">${t('budgetChanged')}</span></div>` : ''}</td><td><div class="rates">${rateChips(l.r, l.ch && l.ch.old)}</div></td><td class="n"><b class="num">${pct(tti(l.r).toFixed(2) * 1)}</b>${l.ch ? `<div class="small muted"><s>${pct(tti(l.ch.old).toFixed(2) * 1)}</s></div>` : ''}</td>
+    ${list.map(l => `<tr><td><b class="code">${l.code}</b><div class="small muted">${t('unit')}: ${esc(l.u)}</div></td><td style="min-width:220px">${esc(L(l.d))}${l.ch ? `<div style="margin-top:4px"><span class="badge ok">${t('budgetChanged')}</span></div>` : ''}</td><td><div class="rates">${rateChips(l.r, l.ch && l.ch.old)}</div></td><td class="n"><b class="num">${pct(tti(l.r).toFixed(2) * 1)}</b>${l.ch ? `<div class="small muted"><s>${pct(tti(l.ch.old).toFixed(2) * 1)}</s></div>` : ''}</td>
       <td><div class="row" style="flex-wrap:nowrap;gap:4px;justify-content:flex-end"><button class="btn ghost sm" data-a="sources" data-code="${l.code}">${t('sources')}</button><button class="btn sec sm" data-a="useCode" data-code="${l.code}">${t('useInCosting')}</button></div></td></tr>`).join('')}
   </tbody></table></div>`;
 }
@@ -917,21 +1062,30 @@ V.company = () => {
     </section>
     <section class="card pad" style="display:grid;gap:12px"><h3>${t('language')}</h3><p class="small muted">${t('langP')}</p>${langSeg()}</section>
     <section class="card pad" style="display:grid;gap:12px"><h3>${t('billing')}</h3>
-      ${own ? `<div class="row" style="justify-content:space-between"><div><b>${t('p2')}</b> · <span class="num">৳4,900</span> ${t('perMonth')}<div class="small muted">${t('nextBill')}</div></div><button class="btn sec sm" data-a="billing">${t('manageBilling')}</button></div>` : `<div class="lock">${I('lock')}<div><b>${t('ownerOnly')}</b><div class="small muted">${t('billingLock')}</div></div></div>`}
+      <p class="small muted">${t('betaFree')}</p>
+    </section>
+    <section class="card pad" style="display:grid;gap:14px"><h3>${t('changePw')}</h3>
+      <form data-form="password" novalidate style="display:grid;gap:14px;max-width:520px">
+        <label class="f">${t('currentPw')}<input id="pwc" type="password" autocomplete="current-password"></label>
+        <label class="f">${t('newPassword')}<span class="hint">${t('pwHint')}</span><input id="pwn" type="password" autocomplete="new-password"></label>
+        <div class="ferr" id="pwerr" role="alert"></div>
+        <div><button class="btn sec" type="submit" id="pwbtn">${t('savePw')}</button></div>
+      </form>
     </section>
   </div>`;
 };
 
 V.team = () => {
+  if (!S.teamLoaded) ensure('team', () => API.get('/team').then(d => { S.team = d.members; S.teamLoaded = true; }));
   const own = isOwner();
   const perms = [['permFind', 1, 1], ['permCost', 1, 1], ['permPI', 1, 1], ['permDB', 1, 1], ['permDefaults', 1, 0], ['permTeam', 1, 0], ['permBilling', 1, 0]];
   return pageHead(t('nav_team'), t('teamSub'), own ? `<button class="btn pri" data-a="invite">${I('plus')} ${t('inviteMember')}</button>` : '') + `
   ${own ? '' : `<div class="lock" style="margin-bottom:20px">${I('lock')}<div><b>${t('teamLockH')}</b><div class="small muted">${t('teamLockP')}</div></div></div>`}
-  <div class="tw" style="margin-bottom:24px"><table class="stack"><thead><tr><th>${t('member')}</th><th>${t('role')}</th><th>${t('status')}</th><th>${t('lastActive')}</th><th></th></tr></thead><tbody>
+  ${!S.teamLoaded ? skList() : ''}<div class="tw" style="margin-bottom:24px;${S.teamLoaded ? '' : 'display:none'}"><table class="stack"><thead><tr><th>${t('member')}</th><th>${t('role')}</th><th>${t('status')}</th><th>${t('lastActive')}</th><th></th></tr></thead><tbody>
     ${S.team.map((m, i) => `<tr><td><div class="row" style="flex-wrap:nowrap"><span class="avatar" style="background:${m.role === 'owner' ? 'var(--navy)' : 'var(--steel)'}">${esc(m.name.split(' ').map(x => x[0]).join('').slice(0, 2))}</span><div><b>${esc(m.name)}</b><div class="small muted">${esc(m.email)}</div></div></div></td>
-      <td>${own && m.role !== 'owner' ? `<select data-ch="mrole" data-i="${i}" aria-label="${t('role')}" style="width:auto;min-height:38px"><option value="staff" selected>${t('staff')}</option><option value="owner">${t('owner')}</option></select>` : `<span class="badge ${m.role === 'owner' ? 'navy' : ''}">${t(m.role)}</span>`}</td>
-      <td><span class="badge ${m.status === 'active' ? 'ok' : 'or'}">${t(m.status)}</span></td><td class="small muted">${esc(L(m.last))}</td>
-      <td style="text-align:right">${own && m.role !== 'owner' ? `${m.status === 'invited' ? `<button class="btn ghost sm" data-a="resend" data-i="${i}">${t('resend')}</button>` : ''}<button class="btn ghost sm danger" data-a="rmMember" data-i="${i}">${t('remove')}</button>` : ''}</td></tr>`).join('')}
+      <td>${own && m.id !== S.auth.id ? `<select data-ch="mrole" data-i="${i}" aria-label="${t('role')}" style="width:auto;min-height:38px"><option value="staff" ${m.role === 'staff' ? 'selected' : ''}>${t('staff')}</option><option value="owner" ${m.role === 'owner' ? 'selected' : ''}>${t('owner')}</option></select>` : `<span class="badge ${m.role === 'owner' ? 'navy' : ''}">${t(m.role)}</span>${m.id === S.auth.id ? ` <span class="small muted">(${t('you')})</span>` : ''}`}</td>
+      <td><span class="badge ${m.status === 'active' ? 'ok' : 'or'}">${t(m.status)}</span></td><td class="small muted">${m.status === 'invited' ? t('inviteSentOn') + ' ' + esc(whenStr(m.createdAt)) : m.lastActive ? esc(whenStr(m.lastActive)) : '—'}</td>
+      <td style="text-align:right">${own && m.id !== S.auth.id ? `${m.status === 'invited' ? `<button class="btn ghost sm" data-a="resend" data-i="${i}">${t('resend')}</button>` : ''}<button class="btn ghost sm danger" data-a="rmMember" data-i="${i}">${t('remove')}</button>` : ''}</td></tr>`).join('')}
   </tbody></table></div>
   <section class="card pad"><h3 style="margin-bottom:14px">${t('permsH')}</h3>
     <div class="tw"><table><thead><tr><th>${t('feature')}</th><th class="n">${t('owner')}</th><th class="n">${t('staff')}</th></tr></thead><tbody>
@@ -940,35 +1094,60 @@ V.team = () => {
 };
 
 /* ---------- finder logic ---------- */
-function runFind() {
+let findSeq = 0;
+async function runFind() {
   const f = S.finder;
-  f.desc = ($('#fdesc') || {}).value ?? f.desc;
-  const text = [f.desc, f.mat, f.use, f.imgName].join(' ').toLowerCase();
-  if (!f.img && f.desc.trim().length < 3) { f.err = t('needInput'); $('#ferr2').textContent = f.err; $('#fdesc').classList.add('err'); $('#fdesc').focus(); return; }
-  f.err = '';
-  let best = -1, bestScore = 0;
-  D.finderSets.forEach((s, i) => { const sc = s.k.reduce((a, k) => a + (text.includes(k) ? 1 : 0), 0); if (sc > bestScore) { bestScore = sc; best = i; } });
-  f.status = 'loading'; f.step = 1;
+  const box0 = $('#fdesc');
+  if (box0) f.desc = box0.value;
+  if (!f.img && f.desc.trim().length < 3) { f.err = t('needInput'); const e = $('#ferr2'); if (e) e.textContent = f.err; if (box0) { box0.classList.add('err'); box0.focus(); } return; }
+  if (!S.features.ai) { f.err = isOwner() ? t('aiOffOwner') : t('aiOffStaff'); const e = $('#ferr2'); if (e) e.textContent = f.err; return; }
+  f.err = ''; f.status = 'loading'; f.step = 1; f.result = null;
+  const seq = ++findSeq;
   const paint = () => { const box = $('#fres'); if (box && route() === 'finder') box.innerHTML = finderResults(); const b = $('[data-a="find"]'); if (b) b.disabled = f.status === 'loading'; };
   paint();
   const fb = $('#fres'); if (fb) fb.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  setTimeout(() => { f.step = 2; paint(); }, 800);
-  setTimeout(() => { f.step = 3; paint(); }, 1600);
-  setTimeout(() => {
-    if (best < 0) { f.status = 'empty'; f.imgOnly = !!f.img && f.desc.trim().length < 3; }
-    else { f.status = 'done'; f.set = best; S.compare.codes = D.finderSets[best].c.map(c => c[0]); }
-    paint();
-  }, 2300);
+  const t2 = setTimeout(() => { if (seq === findSeq && f.status === 'loading') { f.step = 2; paint(); } }, 1500);
+  const t3 = setTimeout(() => { if (seq === findSeq && f.status === 'loading') { f.step = 3; paint(); } }, 5000);
+  try {
+    const res = await API.post('/hs/find', { desc: f.desc.trim(), material: f.mat.trim(), use: f.use.trim(), origin: f.origin, image: f.img || undefined, thumb: f.thumb || undefined });
+    if (seq !== findSeq) return;
+    applyFindResult(res);
+    S.recent = null; S.dash = null;
+  } catch (e) {
+    if (seq !== findSeq) return;
+    f.status = 'error'; f.err = errMsg(e);
+  } finally { clearTimeout(t2); clearTimeout(t3); }
+  if (route() === 'finder') render();
 }
-function handleImage(file, cb) {
+function applyFindResult(res) {
+  const f = S.finder;
+  f.status = 'done'; f.result = res;
+  res.candidates.forEach(c => { if (c.info) S.info[c.code] = c.info; });
+  const codes = res.candidates.filter(c => line(c.code)).map(c => c.code);
+  if (codes.length) S.compare.codes = codes.slice(0, 4);
+  persist();
+}
+function makeThumb(src, size = 160) {
+  return new Promise(res => {
+    const im = new Image();
+    im.onload = () => { const sc = Math.min(1, size / Math.max(im.width, im.height)); const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(im.width * sc)); cv.height = Math.max(1, Math.round(im.height * sc)); const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(im, 0, 0, cv.width, cv.height); res(cv.toDataURL('image/jpeg', .8)); };
+    im.onerror = () => res('');
+    im.src = src;
+  });
+}
+function finderImage(file) {
+  handleImage(file, async (url, name) => { S.finder.img = url; S.finder.imgName = name; S.finder.err = ''; S.finder.thumb = await makeThumb(url); render(); }, { noSvg: true });
+}
+function handleImage(file, cb, opts = {}) {
   if (!file) return;
-  if (!/^image\/(png|jpe?g|webp|svg\+xml)$/.test(file.type)) { toast(t('badImgType'), { bad: true }); return; }
+  const okType = opts.noSvg ? /^image\/(png|jpe?g|webp)$/ : /^image\/(png|jpe?g|webp|svg\+xml)$/;
+  if (!okType.test(file.type)) { toast(t('badImgType'), { bad: true }); return; }
   if (file.size > 8 * 1024 * 1024) { toast(t('imgTooBig'), { bad: true }); return; }
   const rd = new FileReader();
   rd.onload = () => {
     if (file.type === 'image/svg+xml') { cb(rd.result, file.name); return; }
     const im = new Image();
-    im.onload = () => { const sc = Math.min(1, 900 / Math.max(im.width, im.height)); const cv = document.createElement('canvas'); cv.width = Math.round(im.width * sc); cv.height = Math.round(im.height * sc); cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); cb(cv.toDataURL('image/jpeg', .85), file.name); };
+    im.onload = () => { const sc = Math.min(1, (opts.maxSide || 900) / Math.max(im.width, im.height)); const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(im.width * sc)); cv.height = Math.max(1, Math.round(im.height * sc)); const cx = cv.getContext('2d'); if (file.type !== 'image/png') { cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); } cx.drawImage(im, 0, 0, cv.width, cv.height); cb(file.type === 'image/png' ? cv.toDataURL('image/png') : cv.toDataURL('image/jpeg', .85), file.name); };
     im.onerror = () => toast(t('badImgType'), { bad: true });
     im.src = rd.result;
   };
@@ -976,65 +1155,212 @@ function handleImage(file, cb) {
 }
 function newRow(code, extra = {}) {
   const ln = line(code); const s = S.settings;
-  const set = D.finderSets.find(fs => fs.c.some(c => c[0] === code));
-  return Object.assign({ id: 'r' + Date.now().toString(36) + Math.floor(Math.random() * 1e3), name: set ? set.product[0] : ln.d[0], img: set ? D.samples[D.finderSets.indexOf(set)].key : 'box', code, cands: set ? set.c.map(c => c[0]).slice(0, 3) : [code], qty: 1000, unit: set ? ({ 0: 'pcs', 1: 'm', 2: 'pcs', 3: 'set' })[D.finderSets.indexOf(set)] : ln.u, price: 1, term: 'CFR', freight: 0, ins: r2(1000 * 1 * s.insPct / 100), rate: s.rate, lc: r2(1000 * s.rate * s.lcPct / 100), cnf: s.cnf, transport: s.transport, other: 0 }, extra);
+  return Object.assign({ id: 'r' + Date.now().toString(36) + Math.floor(Math.random() * 1e3), name: ln ? ln.d[0] : '', img: 'box', code, cands: [code], qty: 1000, unit: (ln && ln.u) || 'pcs', price: 1, term: 'CFR', freight: 0, ins: r2(1000 * 1 * s.insPct / 100), rate: s.rate, lc: r2(1000 * s.rate * s.lcPct / 100), cnf: s.cnf, transport: s.transport, other: 0 }, extra);
+}
+
+/* ---------- sheets (costing) ---------- */
+const NUMK = ['qty', 'price', 'freight', 'ins', 'rate', 'lc', 'cnf', 'transport', 'other'];
+const normRows = rows => (rows || []).map(r => { const o = Object.assign({}, r); NUMK.forEach(k => { o[k] = o[k] === null || o[k] === undefined || o[k] === '' ? NaN : Number(o[k]); }); o.cands = Array.isArray(o.cands) ? o.cands : [o.code]; return o; });
+const sheetKey = () => JSON.stringify(S.rows) + '|' + S.sheet.name;
+const defaultSheetName = () => t('sheetWord') + ' ' + new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+let sheetT = null, sheetBusy = false, sheetAgain = false;
+function sheetStatus() {
+  const st = S.sheet.status;
+  if (st === 'saving') return t('saving');
+  if (st === 'error') return `${t('saveFailed')} <button class="btn ghost sm" data-a="retrySave">${t('retry')}</button>`;
+  if (st === 'dirty') return t('unsaved');
+  return S.sheet.id ? `${I('check').replace('<svg', '<svg width="14" height="14" style="vertical-align:-2px"')} ${t('allSaved')}` : '';
+}
+function paintSheetStatus() { const e = $('#sstat'); if (e) e.innerHTML = sheetStatus(); }
+function setSheet(c) {
+  S.rows = normRows(c ? c.rows : []);
+  S.sheet = { id: c ? c.id : null, name: c ? c.name : '', savedJson: '', status: 'saved', updatedAt: c ? c.updatedAt : null };
+  S.sheet.savedJson = sheetKey();
+  S.sel = null;
+  LS.set('sheet', S.sheet.id);
+}
+function queueSheetSave() {
+  if (sheetKey() === S.sheet.savedJson) return;
+  if (!S.sheet.id && !S.rows.length) return;
+  if (S.sheet.status !== 'saving') { S.sheet.status = 'dirty'; paintSheetStatus(); }
+  clearTimeout(sheetT); sheetT = setTimeout(saveSheet, 1200);
+}
+async function saveSheet() {
+  clearTimeout(sheetT);
+  if (!S.auth) return;
+  if (sheetBusy) { sheetAgain = true; return; }
+  if (sheetKey() === S.sheet.savedJson) { S.sheet.status = 'saved'; paintSheetStatus(); return; }
+  if (!S.sheet.id && !S.rows.length) return;
+  sheetBusy = true; S.sheet.status = 'saving'; paintSheetStatus();
+  if (!S.sheet.name.trim()) { S.sheet.name = defaultSheetName(); const n = $('#sheetName'); if (n && document.activeElement !== n) n.value = S.sheet.name; }
+  const key = sheetKey();
+  const tt = totals();
+  const body = { name: S.sheet.name.trim(), rows: S.rows, totalLanded: tt.landed, totalDuty: tt.tot };
+  try {
+    const r = S.sheet.id ? await API.put('/costings/' + S.sheet.id, body) : await API.post('/costings', body);
+    S.sheet.id = r.costing.id; S.sheet.updatedAt = r.costing.updatedAt; S.sheet.savedJson = key;
+    S.sheet.status = sheetKey() === key ? 'saved' : 'dirty';
+    LS.set('sheet', S.sheet.id);
+    S.sheets = null; S.dash = null;
+  } catch (e) {
+    if (e.status === 404) { S.sheet.id = null; }
+    S.sheet.status = 'error';
+    if (e.status !== 401) toast(t('saveFailed') + ': ' + errMsg(e), { bad: true });
+  } finally {
+    sheetBusy = false;
+    paintSheetStatus();
+    if (sheetAgain || S.sheet.status === 'dirty') { sheetAgain = false; queueSheetSave(); }
+  }
+}
+async function flushSheet() { if (sheetKey() !== S.sheet.savedJson && (S.sheet.id || S.rows.length)) await saveSheet(); }
+async function openSheet(id) {
+  await flushSheet();
+  const d = await API.get('/costings/' + id);
+  setSheet(d.costing);
+}
+window.addEventListener('beforeunload', e => { if (S.auth && (S.sheet.status === 'dirty' || S.sheet.status === 'saving' || invDirty())) { e.preventDefault(); e.returnValue = ''; } });
+
+/* ---------- invoices ---------- */
+function invStatus() {
+  if (!S.inv) return '';
+  if (!S.invId) return t('invNotSaved');
+  return invDirty() ? t('unsaved') : t('invSaved');
+}
+function paintInvStatus() { const e = $('#invstat'); if (e) e.textContent = invStatus(); }
+function setInv(inv, id) { S.inv = inv; S.invId = id || null; S.invSavedJson = id ? invJson() : ''; S.invTouched = false; }
+
+/* ---------- session ---------- */
+async function setSession(d) {
+  S.auth = d.user;
+  S.settings = Object.assign({}, defaultSettings, d.company || {});
+  S.features = d.features || {};
+  S.tariffInfo = d.tariff;
+  S.team = []; S.teamLoaded = false; S.sheets = null; S.recent = null; S.dash = null; S.invList = null;
+  await loadTariff(true);
+  API.get('/saved').then(x => { S.saved = x.saved; if (S.booted) render(); }).catch(() => {});
+  let last = LS.get('sheet', null);
+  if (!last) { try { const l = await API.get('/costings', { quiet: true }); last = l.costings.length ? l.costings[0].id : null; } catch (e) { last = null; } }
+  if (last) { try { const c = await API.get('/costings/' + last, { quiet: true }); setSheet(c.costing); } catch (e) { setSheet(null); } } else setSheet(null);
+}
+function clearSession() {
+  S.auth = null; S.features = Object.assign({}, S.features, { admin: false }); S.saved = []; S.team = []; S.teamLoaded = false; S.sheets = null; S.recent = null; S.dash = null;
+  S.invList = null; setInv(null); S.finder = blankFinder(); S.compare.codes = []; setSheet(null); LS.set('sheet', null);
+  TAR = { version: null, lines: [], map: new Map() };
+}
+function afterAuth(msg) {
+  const pending = sessionStorage.getItem('dd_pending');
+  const next = sessionStorage.getItem('dd_next');
+  sessionStorage.removeItem('dd_pending'); sessionStorage.removeItem('dd_next');
+  toast(msg);
+  if (pending) { S.finder = Object.assign(blankFinder(), { desc: pending }); go('finder'); setTimeout(runFind, 80); return; }
+  if (next && APP.includes(next.replace('#', '').split('?')[0])) { location.hash = next; render(); return; }
+  go('dashboard');
+}
+function busy(btn, on, label) {
+  if (!btn) return;
+  if (on) { btn.dataset.old = btn.innerHTML; btn.disabled = true; btn.textContent = label || t('pleaseWait'); }
+  else { btn.disabled = false; if (btn.dataset.old !== undefined) btn.innerHTML = btn.dataset.old; }
+}
+const fail = (id, e) => { const el = $('#' + id); if (el) el.textContent = typeof e === 'string' ? e : errMsg(e); };
+
+let PENDING = null;
+function confirmModal(title, body, okLabel, fn, danger = true) {
+  PENDING = fn;
+  modal(`<h3>${esc(title)}</h3><p class="muted">${esc(body)}</p><div class="row" style="justify-content:flex-end"><button class="btn sec" data-a="closeModal">${t('cancel')}</button><button class="btn pri" data-a="confirmOk" ${danger ? 'style="background:var(--bad)"' : ''}>${esc(okLabel)}</button></div>`);
+}
+function linkModal(title, msg, url) {
+  const wa = 'https://wa.me/?text=' + encodeURIComponent(msg + ' ' + url);
+  modal(`<div class="row" style="justify-content:space-between"><h3>${esc(title)}</h3><button class="btn ghost icon" data-a="closeModal" aria-label="${t('close')}">${I('x')}</button></div>
+    <p class="muted">${t('shareLinkP')}</p>
+    <label class="f">${t('inviteLink')}<input id="invLink" readonly value="${esc(url)}"></label>
+    <div class="row"><button class="btn pri" data-a="copyLink">${I('copy')} ${t('copyLink')}</button><a class="btn sec" href="${esc(wa)}" target="_blank" rel="noopener">${t('shareWa')}</a></div>
+    <p class="small muted">${t('linkExpires')}</p>`);
 }
 
 /* ---------- actions ---------- */
 const A = {
-  lang(el) { S.lang = el.dataset.v; const y = window.scrollY; render(); window.scrollTo(0, y); },
+  lang(el) { S.lang = el.dataset.v; LS.set('lang', S.lang); const y = window.scrollY; render(); window.scrollTo(0, y); },
   scroll(el, e) { e.preventDefault(); const tg = document.getElementById(el.dataset.t); if (tg) tg.scrollIntoView({ behavior: 'smooth' }); },
   go(el) { go(el.dataset.v); },
   navOpen() { document.body.classList.add('nav-open'); },
   navClose() { document.body.classList.remove('nav-open'); },
   umenu(el) { const p = $('#upop'); p.hidden = !p.hidden; el.setAttribute('aria-expanded', String(!p.hidden)); },
-  role(el) { S.auth.role = el.dataset.v; render(); toast(t('nowViewing') + ' ' + t(el.dataset.v)); },
-  logout() { S.auth = null; persist(); go('home'); toast(t('signedOut')); },
-  pickRole(el) { $$('[data-a="pickRole"]').forEach(b => { b.classList.toggle('on', b === el); b.setAttribute('aria-checked', String(b === el)); }); },
+  async logout() {
+    await flushSheet().catch(() => {});
+    try { await API.post('/auth/logout'); } catch (e) { /* cookie is cleared server side when reachable */ }
+    clearSession(); go('home'); toast(t('signedOut'));
+  },
   quickLook() {
-    const q = (($('#qlq') || {}).value || '').trim() || 'LED bulb 9W, E27 screw cap';
-    if (!S.auth) S.auth = { name: 'Arif Hossain', email: 'arif@meghnatraders.com.bd', role: 'owner' };
-    Object.assign(S.finder, { desc: q, mat: '', use: '', err: '' });
-    if (location.hash === '#finder') render(); else location.hash = 'finder';
+    const q = (($('#qlq') || {}).value || '').trim();
+    if (!q) { const i = $('#qlq'); if (i) { i.classList.add('err'); i.focus(); } return; }
+    if (!S.auth) { sessionStorage.setItem('dd_pending', q); go('signup'); toast(t('signupToSearch')); return; }
+    S.finder = Object.assign(blankFinder(), { desc: q, origin: ($('#qlo') || {}).value || 'China' });
+    go('finder');
     setTimeout(runFind, 80);
   },
-  demo() {
-    modal(`<div class="row" style="justify-content:space-between"><h3>${t('ctaDemo')}</h3><button class="btn ghost icon" data-a="closeModal" aria-label="${t('close')}">${I('x')}</button></div>
-    <p class="muted">${t('demoP')}</p>
-    <form data-form="demo" novalidate style="display:grid;gap:14px">
-      <label class="f">${t('fullName')}<input id="dn" autocomplete="name"></label>
-      <label class="f">${t('companyName')}<input id="dc" autocomplete="organization"></label>
-      <label class="f">${t('mobile')}<input id="dp" type="tel" placeholder="01XXXXXXXXX" autocomplete="tel"></label>
-      <div class="ferr" id="derr" role="alert"></div>
-      <button class="btn pri" type="submit">${t('requestDemo')}</button></form>`);
-  },
-  closeModal() { closeModal(); },
+  demo() { go('signup'); },
+  closeModal() { closeModal(); PENDING = null; },
+  confirmOk() { const fn = PENDING; PENDING = null; closeModal(); if (fn) fn(); },
+  async copyLink() { const i = $('#invLink'); try { await navigator.clipboard.writeText(i.value); toast(t('copied')); } catch (e) { i.select(); toast(t('copyFail'), { bad: true }); } },
   closeDrawer() { closeDrawer(); },
   sources(el) { openSources(el.dataset.code); },
   pick(el, e) { if (e.target.closest('[data-a="clearImg"]')) return; $('#fimg').click(); },
-  clearImg(el, e) { e.stopPropagation(); S.finder.img = ''; S.finder.imgName = ''; render(); },
+  clearImg(el, e) { e.stopPropagation(); Object.assign(S.finder, { img: '', imgName: '', thumb: '' }); render(); },
   sample(el) { const s = D.samples.find(x => x.key === el.dataset.v); Object.assign(S.finder, { desc: L(s.desc), mat: L(s.mat), use: L(s.use), err: '' }); render(); runFind(); },
-  clearFinder() { S.finder = { desc: '', mat: '', use: '', origin: 'China', img: '', imgName: '', status: 'idle', step: 0, set: null, err: '' }; render(); },
+  clearFinder() { findSeq++; S.finder = blankFinder(); render(); },
   find() { runFind(); },
   compareSet() { go('compare'); },
-  rerun(el) { const i = D.finderSets.findIndex(s => s.c[0][0] === el.dataset.code); const s = D.samples[i]; Object.assign(S.finder, { desc: L(s.desc), mat: L(s.mat), use: L(s.use) }); go('finder'); setTimeout(runFind, 50); },
-  save(el) {
-    const c = el.dataset.code; const i = S.saved.indexOf(c);
-    if (i >= 0) { S.saved.splice(i, 1); toast(t('removedSaved')); } else { S.saved.push(c); toast(t('addedSaved')); }
-    persist(); el.outerHTML = `<button class="btn sec sm" data-a="save" data-code="${c}" aria-pressed="${i < 0}">${I(i < 0 ? 'saved' : 'save')} ${i < 0 ? t('saved') : t('save')}</button>`;
+  rmCmp(el) { S.compare.codes = S.compare.codes.filter(c => c !== el.dataset.code); render(); },
+  async openSearch(el) {
+    try {
+      const d = await API.get('/hs/' + el.dataset.id);
+      S.finder = Object.assign(blankFinder(), { desc: d.query.desc || '', mat: d.query.material || '', use: d.query.use || '', origin: d.query.origin || 'China' });
+      applyFindResult(d);
+      go('finder');
+    } catch (e) { toast(errMsg(e), { bad: true }); }
+  },
+  async save(el) {
+    const c = el.dataset.code; const was = isSaved(c);
+    el.disabled = true;
+    try {
+      if (was) { await API.del('/saved/' + encodeURIComponent(c)); S.saved = S.saved.filter(p => p.code !== c); toast(t('removedSaved')); }
+      else {
+        const res = S.finder.result; const ln = line(c);
+        const name = res && res.candidates.some(x => x.code === c) ? L(res.product) : ln ? ln.d[0] : c;
+        const img = res && S.finder.thumb ? S.finder.thumb : 'box';
+        await API.post('/saved', { code: c, name, img });
+        S.saved = [{ code: c, name, img }].concat(S.saved.filter(p => p.code !== c));
+        toast(t('addedSaved'));
+      }
+      const now = isSaved(c);
+      el.outerHTML = `<button class="btn sec sm" data-a="save" data-code="${esc(c)}" aria-pressed="${now}">${I(now ? 'saved' : 'save')} ${now ? t('saved') : t('save')}</button>`;
+    } catch (e) { el.disabled = false; toast(errMsg(e), { bad: true }); }
   },
   useCode(el) {
     const code = el.dataset.code;
+    if (!line(code)) { toast(t('notInTariff'), { bad: true }); return; }
     const extra = {};
-    if (route() === 'finder' && S.finder.status === 'done') { const set = D.finderSets[S.finder.set]; extra.cands = set.c.map(c => c[0]); if (S.finder.img) extra.img = S.finder.img; }
+    const res = S.finder.result;
+    if (route() === 'finder' && res) {
+      extra.cands = res.candidates.map(c => c.code).filter(c => line(c)).slice(0, 4);
+      extra.name = res.product[0] || res.product[1] || '';
+      if (S.finder.thumb) extra.img = S.finder.thumb;
+    }
     const row = newRow(code, extra);
-    S.rows.push(row); S.sel = row.id; persist(); go('costing');
+    S.rows.push(row); S.sel = row.id; go('costing'); persist();
     toast(t('addedRow') + ' ' + code);
     setTimeout(() => { const tr = $(`tr[data-row="${row.id}"]`); if (tr) { tr.scrollIntoView({ block: 'center', behavior: 'smooth' }); const n = $('input[data-k="qty"]', tr); if (n) n.focus({ preventScroll: true }); } }, 80);
   },
-  newCosting(el, e) { if (!S.rows.length) return; },
-  addRow() { const row = newRow('8539.52.00', { name: '', img: 'box', cands: ['8539.52.00', '9405.42.00'] }); S.rows.push(row); S.sel = row.id; render(); const tr = $(`tr[data-row="${row.id}"]`); if (tr) { tr.scrollIntoView({ block: 'center' }); $('input[data-k="name"]', tr).focus(); } },
-  rowDup(el) { const i = S.rows.findIndex(r => r.id === el.dataset.r); const c = clone(S.rows[i]); c.id = 'r' + Date.now().toString(36); c.name = c.name + ' (copy)'; S.rows.splice(i + 1, 0, c); S.sel = c.id; render(); toast(t('rowDuplicated')); },
+  newCosting() { /* the link opens the sheet */ },
+  addRow() {
+    const first = TAR.lines[0];
+    if (!first) { toast(t('noTariff'), { bad: true }); return; }
+    const code = S.rows.length ? S.rows[S.rows.length - 1].code : first.code;
+    const row = newRow(code, { name: '', img: 'box', cands: [code] });
+    S.rows.push(row); S.sel = row.id; render();
+    const tr = $(`tr[data-row="${row.id}"]`); if (tr) { tr.scrollIntoView({ block: 'center' }); $('input[data-k="name"]', tr).focus(); }
+  },
+  rowDup(el) { const i = S.rows.findIndex(r => r.id === el.dataset.r); const c = clone(S.rows[i]); NUMK.forEach(k => { if (c[k] === null) c[k] = NaN; }); c.id = 'r' + Date.now().toString(36) + Math.floor(Math.random() * 1e3); c.name = c.name + ' (copy)'; S.rows.splice(i + 1, 0, c); S.sel = c.id; render(); toast(t('rowDuplicated')); },
   rowDel(el) {
     const i = S.rows.findIndex(r => r.id === el.dataset.r); const removed = S.rows.splice(i, 1)[0];
     if (S.sel === removed.id) S.sel = null; render();
@@ -1042,17 +1368,80 @@ const A = {
   },
   rowUp(el) { const i = S.rows.findIndex(r => r.id === el.dataset.r); if (i > 0) { [S.rows[i - 1], S.rows[i]] = [S.rows[i], S.rows[i - 1]]; render(); } },
   rowDown(el) { const i = S.rows.findIndex(r => r.id === el.dataset.r); if (i < S.rows.length - 1) { [S.rows[i + 1], S.rows[i]] = [S.rows[i], S.rows[i + 1]]; render(); } },
-  rowImg(el) { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/png,image/jpeg,image/webp'; inp.addEventListener('change', () => handleImage(inp.files[0], url => { const r = S.rows.find(x => x.id === el.dataset.r); r.img = url; persist(); el.innerHTML = thumb(url); })); inp.click(); },
+  rowImg(el) { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/png,image/jpeg,image/webp'; inp.addEventListener('change', () => handleImage(inp.files[0], async url => { const r = S.rows.find(x => x.id === el.dataset.r); if (!r) return; r.img = await makeThumb(url, 160); el.innerHTML = thumb(r.img); persist(); }, { noSvg: true })); inp.click(); },
   applyRate() { const v = parseFloat($('#allrate').value); if (!(v > 0)) { toast(t('rateInvalid'), { bad: true }); return; } S.rows.forEach(r => { r.rate = v; }); render(); toast(t('rateApplied')); },
-  switchCode(el) { const r = S.rows.find(x => x.id === el.dataset.r); r.code = el.dataset.code; persist(); const sel = $(`select[data-r="${r.id}"][data-k="code"]`); if (sel) sel.value = r.code; updateRowDom(r.id); toast(t('codeSwitched') + ' ' + r.code); },
-  genInv(el, e) { if (!S.rows.length) { e.preventDefault(); toast(t('noRowsP'), { bad: true }); go('costing'); return; } e.preventDefault(); S.inv = buildInv(el.dataset.v); persist(); go('invoice'); toast(el.dataset.v === 'PI' ? t('piReady') : t('ciReady')); },
-  refreshInv() { const keep = S.inv; S.inv = Object.assign(buildInv(keep.type), { tpl: keep.tpl, logo: keep.logo, sig: keep.sig }); render(); toast(t('refilled')); },
-  invType(el) { S.inv.type = el.dataset.v; S.inv.no = (el.dataset.v === 'PI' ? 'PI' : 'INV') + S.inv.no.replace(/^[A-Z]+/, ''); render(); },
-  tpl(el) { S.inv.tpl = el.dataset.v; $$('.tpl').forEach(b => b.classList.toggle('on', b === el)); refreshA4(); persist(); },
+  switchCode(el) { const r = S.rows.find(x => x.id === el.dataset.r); r.code = el.dataset.code; const sel = $(`select[data-r="${r.id}"][data-k="code"]`); if (sel) sel.value = r.code; updateRowDom(r.id); persist(); toast(t('codeSwitched') + ' ' + r.code); },
+  retrySave() { saveSheet(); },
+  async newSheet() {
+    await flushSheet().catch(() => {});
+    setSheet(null); render(); toast(t('newSheetReady'));
+    const n = $('#sheetName'); if (n) n.focus();
+  },
+  async sheetList() {
+    try { const d = await API.get('/costings'); S.sheets = d.costings; } catch (e) { toast(errMsg(e), { bad: true }); return; }
+    modal(`<div class="row" style="justify-content:space-between"><h3>${t('allSheets')}</h3><button class="btn ghost icon" data-a="closeModal" aria-label="${t('close')}">${I('x')}</button></div>
+      <div class="list" style="max-height:60vh;overflow:auto">${S.sheets.length ? S.sheets.map(c => `<div class="li" style="cursor:default"><span class="thumb">${I('calc')}</span><div class="grow"><div class="t">${esc(c.name)}${c.id === S.sheet.id ? ` <span class="badge or">${t('current')}</span>` : ''}</div><div class="small muted">${c.items} ${t('items')} · ${tk(c.total)} · ${esc(whenStr(c.updatedAt))}${c.by ? ' · ' + esc(c.by) : ''}</div></div>
+        <button class="btn sec sm" data-a="openSheet" data-id="${c.id}">${t('open')}</button><button class="btn ghost sm danger" data-a="delSheet" data-id="${c.id}" aria-label="${t('delete')}">${I('trash')}</button></div>`).join('') : emptyRow(t('noSheets'))}</div>`);
+  },
+  async openSheet(el) {
+    closeModal();
+    try { await openSheet(el.dataset.id); go('costing'); render(); } catch (e) { toast(errMsg(e), { bad: true }); }
+  },
+  delSheet(el) {
+    const id = el.dataset.id; const c = (S.sheets || []).find(x => x.id === id);
+    confirmModal(t('delSheetQ'), (c ? c.name + '. ' : '') + t('cannotUndo'), t('delete'), async () => {
+      try { await API.del('/costings/' + id); S.sheets = (S.sheets || []).filter(x => x.id !== id); S.dash = null; if (S.sheet.id === id) { setSheet(null); render(); } toast(t('sheetDeleted')); }
+      catch (e) { toast(errMsg(e), { bad: true }); }
+    });
+  },
+  genInv(el, e) {
+    e.preventDefault();
+    if (!S.rows.length) { toast(t('noRowsP'), { bad: true }); go('costing'); return; }
+    const make = () => { setInv(buildInv(el.dataset.v)); go('invoice'); toast(el.dataset.v === 'PI' ? t('piReady') : t('ciReady')); };
+    if (invDirty()) confirmModal(t('discardInvQ'), t('discardInvP'), t('continue'), make, false); else make();
+  },
+  refreshInv() { const keep = S.inv; S.inv = Object.assign({}, keep, { rows: clone(S.rows), costingId: S.sheet.id }); S.inv.rows = normRows(S.inv.rows); render(); toast(t('refilled')); },
+  invType(el) { S.inv.type = el.dataset.v; if (!S.invId) S.inv.no = nextInvNo(el.dataset.v); else S.inv.no = (el.dataset.v === 'PI' ? 'PI' : 'INV') + S.inv.no.replace(/^[A-Za-z]+/, ''); render(); },
+  tpl(el) { S.inv.tpl = el.dataset.v; $$('.tpl').forEach(b => b.classList.toggle('on', b === el)); refreshA4(); paintInvStatus(); },
   logo() { $('#logoIn').click(); },
   rmLogo() { S.inv.logo = ''; render(); },
   sigImg() { $('#sigIn').click(); },
   rmSig() { S.inv.sig = ''; render(); },
+  async saveInv(el) {
+    const v = S.inv; if (!v) return;
+    if (!String(v.no || '').trim()) { toast(t('needInvNo'), { bad: true }); const n = $('#no'); if (n) n.focus(); return; }
+    const total = r2(invItems().reduce((a, b) => a + b.amt, 0));
+    busy(el, true, t('saving'));
+    try {
+      const body = { data: v, total, costingId: v.costingId || null };
+      const r = S.invId ? await API.put('/invoices/' + S.invId, body) : await API.post('/invoices', body);
+      S.invId = r.invoice.id; S.invSavedJson = invJson();
+      S.invList = [r.invoice].concat((S.invList || []).filter(x => x.id !== r.invoice.id));
+      busy(el, false); render(); toast(t('invSavedToast'));
+    } catch (e) { busy(el, false); toast(errMsg(e), { bad: true }); }
+  },
+  async invList() {
+    try { const d = await API.get('/invoices'); S.invList = d.invoices; } catch (e) { toast(errMsg(e), { bad: true }); return; }
+    modal(`<div class="row" style="justify-content:space-between"><h3>${t('savedInvoices')}</h3><button class="btn ghost icon" data-a="closeModal" aria-label="${t('close')}">${I('x')}</button></div>
+      <div class="list" style="max-height:60vh;overflow:auto">${S.invList.length ? S.invList.map(i => `<div class="li" style="cursor:default"><span class="thumb">${I('file')}</span><div class="grow"><div class="t">${esc(i.no)} · ${esc(i.buyer || '—')}</div><div class="small muted">${i.type === 'PI' ? t('proforma') : t('commercial')} · ${i.currency === 'USD' ? usd(i.total) : tk(i.total)} · ${esc(whenStr(i.updatedAt))}${i.by ? ' · ' + esc(i.by) : ''}</div></div>
+        <button class="btn sec sm" data-a="openInv" data-id="${i.id}">${t('open')}</button><button class="btn ghost sm danger" data-a="delInv" data-id="${i.id}" aria-label="${t('delete')}">${I('trash')}</button></div>`).join('') : emptyRow(t('noInvoices'))}</div>`);
+  },
+  async openInv(el) {
+    const id = el.dataset.id;
+    const open = async () => {
+      closeModal();
+      try { const d = await API.get('/invoices/' + id); const inv = d.invoice.data; inv.rows = normRows(inv.rows); inv.costingId = d.invoice.costingId; setInv(inv, d.invoice.id); go('invoice'); render(); }
+      catch (e) { toast(errMsg(e), { bad: true }); }
+    };
+    if (invDirty() && S.invId !== id) confirmModal(t('discardInvQ'), t('discardInvP'), t('continue'), open, false); else open();
+  },
+  delInv(el) {
+    const id = el.dataset.id; const i = (S.invList || []).find(x => x.id === id);
+    confirmModal(t('delInvQ'), (i ? i.no + '. ' : '') + t('cannotUndo'), t('delete'), async () => {
+      try { await API.del('/invoices/' + id); S.invList = (S.invList || []).filter(x => x.id !== id); if (S.invId === id) { S.invId = null; S.invSavedJson = ''; render(); } toast(t('invDeleted')); }
+      catch (e) { toast(errMsg(e), { bad: true }); }
+    });
+  },
   async copyInv() {
     const v = S.inv; const items = invItems(); const cur = v.basis === 'usd' ? 'USD' : 'BDT';
     const txt = [`${v.type === 'PI' ? 'PROFORMA INVOICE' : 'COMMERCIAL INVOICE'} ${v.no}`, `Date: ${niceDate(v.date)}`, `From: ${v.sName}, ${v.sAddr}`, `To: ${v.bName}, ${v.bAddr}`, '', ...items.map((it, i) => `${i + 1}. ${it.name} | HS ${it.code} | ${it.qty} ${it.unit} x ${it.price} ${cur} = ${it.amt.toFixed(2)} ${cur}`), '', `Total: ${items.reduce((a, b) => a + b.amt, 0).toFixed(2)} ${cur}`].join('\n');
@@ -1084,89 +1473,241 @@ const A = {
       toast(code === 'declined' ? t('pdfDeclined') : t('pdfFail'), { bad: true });
     } finally { el.disabled = false; el.innerHTML = old; }
   },
-  dbAll() { S.db.sec = null; S.db.chap = null; render(); },
-  dbSec(el) { const v = el.dataset.v; S.openSec = S.openSec === v && S.db.sec === v ? null : v; S.db.sec = v; S.db.chap = null; render(); },
-  dbChap(el) { S.db.chap = el.dataset.v; render(); },
-  dbReset() { S.db = { q: '', sec: null, chap: null, changed: false }; render(); },
-  dbChanged() { S.db = { q: '', sec: null, chap: null, changed: true }; },
-  saveSettings() {
-    const s = S.settings; let bad = false;
-    $$('[data-set]').forEach(inp => { const k = inp.dataset.set; if (inp.type === 'number') { const v = parseFloat(inp.value); const ok = v >= 0 && (k !== 'rate' || v > 0); inp.classList.toggle('err', !ok); if (!ok) bad = true; else s[k] = v; } else { const ok = k !== 'company' || inp.value.trim(); inp.classList.toggle('err', !ok); if (!ok) bad = true; else s[k] = inp.value.trim(); } });
-    if (bad) { toast(t('fixFields'), { bad: true }); return; }
-    if (s.email && !emailOk(s.email)) { $('#set_email').classList.add('err'); toast(t('badEmail'), { bad: true }); return; }
-    persist(); toast(t('settingsSaved'));
-  },
+  dbAll() { S.db.sec = null; S.db.chap = null; S.db.limit = 150; render(); },
+  dbSec(el) { const v = el.dataset.v; S.openSec = S.openSec === v && S.db.sec === v ? null : v; S.db.sec = v; S.db.chap = null; S.db.limit = 150; render(); },
+  dbChap(el) { S.db.chap = el.dataset.v; S.db.limit = 150; render(); },
+  dbReset() { S.db = { q: '', sec: null, chap: null, changed: false, limit: 150 }; render(); },
+  dbChanged() { S.db = { q: '', sec: null, chap: null, changed: true, limit: 150 }; },
+  dbMore() { S.db.limit += 300; render(); },
+  saveSettings(el) { return saveCompany(el); },
   setLogo() { $('#setLogoIn').click(); },
-  billing() { modal(`<div class="row" style="justify-content:space-between"><h3>${t('billing')}</h3><button class="btn ghost icon" data-a="closeModal" aria-label="${t('close')}">${I('x')}</button></div><p class="muted">${t('billingP')}</p><button class="btn sec" data-a="closeModal">${t('close')}</button>`); },
   invite() {
     modal(`<div class="row" style="justify-content:space-between"><h3>${t('inviteMember')}</h3><button class="btn ghost icon" data-a="closeModal" aria-label="${t('close')}">${I('x')}</button></div>
     <form data-form="invite" novalidate style="display:grid;gap:14px">
-      <label class="f">${t('fullName')}<input id="inn"></label>
-      <label class="f">${t('email')}<input id="ine" type="email"></label>
+      <label class="f">${t('fullName')}<input id="inn" autocomplete="off"></label>
+      <label class="f">${t('email')}<input id="ine" type="email" autocomplete="off"></label>
       <label class="f">${t('role')}<select id="inr"><option value="staff">${t('staff')} · ${t('staffDesc')}</option><option value="owner">${t('owner')} · ${t('ownerDesc')}</option></select></label>
       <div class="ferr" id="inerr" role="alert"></div>
-      <button class="btn pri" type="submit">${t('sendInvite')}</button></form>`);
+      <button class="btn pri" type="submit" id="inbtn">${t('sendInvite')}</button></form>`);
   },
-  resend(el) { toast(t('inviteResent') + ' ' + S.team[+el.dataset.i].email); },
+  async resend(el) {
+    const m = S.team[+el.dataset.i];
+    busy(el, true);
+    try {
+      const r = await API.post('/team/' + m.id + '/resend');
+      busy(el, false);
+      if (r.emailed) toast(t('inviteResent') + ' ' + m.email);
+      else linkModal(t('inviteLinkH') + ' · ' + m.name, t('inviteMsg'), r.inviteUrl);
+    } catch (e) { busy(el, false); toast(errMsg(e), { bad: true }); }
+  },
   rmMember(el) {
-    const i = +el.dataset.i; const m = S.team[i];
-    modal(`<h3>${t('removeQ')}</h3><p class="muted">${esc(m.name)} (${esc(m.email)}) ${t('removeP')}</p><div class="row" style="justify-content:flex-end"><button class="btn sec" data-a="closeModal">${t('cancel')}</button><button class="btn pri" data-a="rmConfirm" data-i="${i}" style="background:var(--bad)">${t('remove')}</button></div>`);
+    const m = S.team[+el.dataset.i];
+    confirmModal(t('removeQ'), `${m.name} (${m.email}) ${t('removeP')}`, t('remove'), async () => {
+      try { await API.del('/team/' + m.id); S.team = S.team.filter(x => x.id !== m.id); render(); toast(m.name + ' ' + t('removedMember')); }
+      catch (e) { toast(errMsg(e), { bad: true }); }
+    });
   },
-  rmConfirm(el) { const m = S.team.splice(+el.dataset.i, 1)[0]; closeModal(); render(); toast(m.name + ' ' + t('removedMember')); }
+  /* admin: tariff import */
+  pickCsv() { $('#csvIn').click(); },
+  async tariffPreview(el) { await tariffSend(el, true); },
+  async tariffImport(el) { await tariffSend(el, false); },
+  tariffActivate(el) {
+    confirmModal(t('activateQ'), t('activateP'), t('activate'), async () => {
+      try { await API.post('/admin/tariff/' + el.dataset.id + '/activate'); await refreshTariff(); toast(t('tariffActivated')); }
+      catch (e) { toast(errMsg(e), { bad: true }); }
+    }, false);
+  },
+  tariffDelete(el) {
+    confirmModal(t('delTariffQ'), t('cannotUndo'), t('delete'), async () => {
+      try { await API.del('/admin/tariff/' + el.dataset.id); S.admin.versions = null; render(); toast(t('tariffDeleted')); }
+      catch (e) { toast(errMsg(e), { bad: true }); }
+    });
+  }
+};
+
+async function refreshTariff() {
+  const me = await API.get('/auth/me');
+  S.tariffInfo = me.tariff;
+  await loadTariff(true);
+  S.admin.versions = null; S.dash = null;
+  render();
+}
+function tariffFormNow() {
+  const v = id => ($(id) || {}).value;
+  const ait = v('#tdef_ait'), at = v('#tdef_at');
+  return { label: v('#tlabel') || '', fiscalYear: v('#tfy') || '', official: !!($('#toff') || {}).checked, source: v('#tsrc') || '', ait: ait === '' || ait === undefined ? undefined : Number(ait), at: at === '' || at === undefined ? undefined : Number(at) };
+}
+function csvPicked(file) {
+  if (!file) return;
+  if (file.size > 3.5 * 1024 * 1024) { toast(t('csvTooBig'), { bad: true }); return; }
+  const rd = new FileReader();
+  rd.onload = () => { const a = S.admin; a.form = Object.assign({}, a.form, tariffFormNow()); a.file = String(rd.result || ''); a.fileName = file.name; a.preview = null; render(); };
+  rd.onerror = () => toast(t('errGeneric'), { bad: true });
+  rd.readAsText(file, 'utf-8');
+}
+async function tariffSend(el, dry) {
+  const a = S.admin;
+  const label = ($('#tlabel') || {}).value || '';
+  if (!a.file) { toast(t('chooseCsv'), { bad: true }); return; }
+  if (label.trim().length < 3) { $('#tlabel').classList.add('err'); toast(t('needLabel'), { bad: true }); return; }
+  const defaults = {};
+  ['ait', 'at'].forEach(k => { const v = ($('#tdef_' + k) || {}).value; if (v !== undefined && v !== '') defaults[k] = Number(v); });
+  const body = { csv: a.file, label: label.trim(), fiscalYear: ($('#tfy') || {}).value || '', official: !!($('#toff') || {}).checked, source: ($('#tsrc') || {}).value || '', defaults, dryRun: dry };
+  a.form = { label: body.label, fiscalYear: body.fiscalYear, official: body.official, source: body.source, ait: defaults.ait, at: defaults.at };
+  busy(el, true, dry ? t('checking') : t('importing'));
+  try {
+    const r = await API.post('/admin/tariff', body);
+    busy(el, false);
+    if (dry) { a.preview = r; render(); }
+    else { a.preview = null; a.file = ''; a.fileName = ''; toast(t('tariffImported') + ' ' + r.count + ' ' + t('lines')); await refreshTariff(); }
+  } catch (e) {
+    busy(el, false);
+    a.preview = e.data && e.data.errors ? { count: 0, skipped: 0, errors: e.data.errors, errorCount: e.data.errors.length } : null;
+    toast(errMsg(e), { bad: true }); render();
+  }
+}
+
+V.tariff = () => {
+  const a = S.admin;
+  if (!a.versions) ensure('tversions', () => API.get('/admin/tariff').then(d => { a.versions = d.versions; }));
+  const f = a.form || {};
+  return pageHead(t('nav_tariff'), t('tariffAdminSub')) + `
+  <div style="display:grid;gap:20px;max-width:1000px">
+    <section class="card pad" style="display:grid;gap:16px"><h3>${t('importH')}</h3>
+      <p class="small muted">${t('importP')}</p>
+      <div class="row"><button class="btn sec" data-a="pickCsv">${I('upload')} ${t('pickCsvBtn')}</button><span class="small">${esc(a.fileName || t('noFile'))}</span>
+        <input type="file" id="csvIn" accept=".csv,text/csv,text/plain" hidden></div>
+      <div class="grid2"><label class="f">${t('tariffName')}<input id="tlabel" value="${esc(f.label || 'NBR Customs Tariff 2026-27')}"></label><label class="f">${t('fiscalYear')}<input id="tfy" value="${esc(f.fiscalYear || '2026-27')}"></label></div>
+      <label class="f">${t('sourceNote')}<input id="tsrc" value="${esc(f.source || '')}" placeholder="${t('sourcePh')}"></label>
+      <div class="grid3"><label class="f">${t('defAit')}<span class="hint">${t('defHint')}</span><input id="tdef_ait" type="number" step="0.01" min="0" value="${f.ait ?? ''}"></label><label class="f">${t('defAt')}<span class="hint">${t('defHint')}</span><input id="tdef_at" type="number" step="0.01" min="0" value="${f.at ?? ''}"></label></div>
+      <label class="chk"><input id="toff" type="checkbox" ${f.official ? 'checked' : ''}> ${t('markOfficial')}</label>
+      <div class="row"><button class="btn sec" data-a="tariffPreview">${t('checkFile')}</button><button class="btn pri" data-a="tariffImport">${I('upload')} ${t('importActivate')}</button></div>
+      ${a.preview ? `<div class="card pad" style="display:grid;gap:8px;background:var(--bg)"><b>${a.preview.count} ${t('linesFound')} · ${a.preview.skipped} ${t('rowsSkipped')}</b>
+        ${a.preview.errors && a.preview.errors.length ? `<div class="small" style="color:var(--bad)">${a.preview.errorCount} ${t('problems')}:<br>${a.preview.errors.slice(0, 12).map(esc).join('<br>')}</div>` : `<div class="small" style="color:var(--ok)">${t('noProblems')}</div>`}
+        ${a.preview.sample ? `<div class="tw"><table><thead><tr><th>${t('hsCode')}</th><th>${t('description')}</th><th>${t('rates')}</th></tr></thead><tbody>${a.preview.sample.map(l => `<tr><td class="code">${esc(l.code)}</td><td>${esc(l.en)}</td><td><div class="rates">${rateChips(l.r)}</div></td></tr>`).join('')}</tbody></table></div>` : ''}</div>` : ''}
+    </section>
+    <section class="card pad" style="display:grid;gap:12px"><h3>${t('versionsH')}</h3>
+      ${!a.versions ? skList() : `<div class="tw"><table class="stack"><thead><tr><th>${t('tariffName')}</th><th>${t('lines')}</th><th>${t('status')}</th><th></th></tr></thead><tbody>
+      ${a.versions.map(v => `<tr><td><b>${esc(v.label)}</b><div class="small muted">${esc(v.fiscal_year)} · ${esc(whenStr(v.created_at))} · ${esc(v.imported_by)}</div></td><td class="num">${v.line_count}</td>
+        <td>${v.active ? `<span class="badge ok">${t('activeNow')}</span>` : ''} ${v.official ? `<span class="badge navy">${t('official')}</span>` : `<span class="badge">${t('sampleWord')}</span>`}</td>
+        <td style="text-align:right">${v.active ? '' : `<button class="btn sec sm" data-a="tariffActivate" data-id="${v.id}">${t('activate')}</button><button class="btn ghost sm danger" data-a="tariffDelete" data-id="${v.id}">${t('delete')}</button>`}</td></tr>`).join('')}
+      </tbody></table></div>`}
+    </section>
+  </div>`;
 };
 
 /* forms */
 const F = {
   quick() { A.quickLook(); },
-  login(form) {
-    const e = $('#le').value.trim(), p = $('#lp').value, err = $('#lerr');
-    $('#le').classList.toggle('err', !emailOk(e)); $('#lp').classList.toggle('err', p.length < 6);
-    if (!emailOk(e)) { err.textContent = t('badEmail'); return; }
-    if (p.length < 6) { err.textContent = t('badPw'); return; }
-    err.textContent = '';
-    const role = ($('[data-a="pickRole"].on') || {}).dataset?.v || 'owner';
-    const b = $('#lbtn'); b.disabled = true; b.textContent = t('signingIn');
-    setTimeout(() => {
-      const m = S.team.find(x => x.email === e);
-      S.auth = { name: m ? m.name : (role === 'staff' ? 'Nusrat Jahan' : 'Arif Hossain'), email: e, role };
-      go('dashboard'); toast(t('signedIn'));
-    }, 700);
+  async login() {
+    const e = $('#le').value.trim(), p = $('#lp').value;
+    $('#le').classList.toggle('err', !emailOk(e)); $('#lp').classList.toggle('err', !p);
+    if (!emailOk(e)) { fail('lerr', t('badEmail')); return; }
+    if (!p) { fail('lerr', t('badPw')); return; }
+    fail('lerr', '');
+    const b = $('#lbtn'); busy(b, true, t('signingIn'));
+    try { const d = await API.post('/auth/login', { email: e, password: p }); await setSession(d); afterAuth(t('signedIn')); }
+    catch (err) { busy(b, false); fail('lerr', err); }
   },
-  signup() {
-    const v = id => $('#' + id).value.trim(); const err = $('#serr');
+  async signup() {
+    const v = id => $('#' + id).value.trim();
     const checks = [['sn', v('sn').length > 1, 'needName'], ['sc', v('sc').length > 1, 'needCompany'], ['se', emailOk(v('se')), 'badEmail'], ['sm', /^(\+?880|0)1[3-9]\d{8}$/.test(v('sm').replace(/[\s-]/g, '')), 'badMobile'], ['sp', $('#sp').value.length >= 8, 'badPw8']];
     let first = null;
     checks.forEach(([id, ok, msg]) => { $('#' + id).classList.toggle('err', !ok); if (!ok && !first) first = msg; });
     if (!first && !$('#sa').checked) first = 'needAgree';
-    if (first) { err.textContent = t(first); return; }
-    S.auth = { name: v('sn'), email: v('se'), role: 'owner' };
-    S.settings.company = v('sc');
-    S.team = [{ name: v('sn'), email: v('se'), role: 'owner', status: 'active', last: ['Online now', 'এখন অনলাইনে'] }].concat(S.team.filter(m => m.role !== 'owner'));
-    go('dashboard'); toast(t('accCreated'));
+    if (first) { fail('serr', t(first)); return; }
+    fail('serr', '');
+    const b = $('#sbtn'); busy(b, true, t('creating'));
+    try { const d = await API.post('/auth/signup', { name: v('sn'), company: v('sc'), email: v('se'), mobile: v('sm'), password: $('#sp').value }); await setSession(d); afterAuth(t('accCreated')); }
+    catch (err) { busy(b, false); fail('serr', err); }
   },
-  forgot() {
+  async forgot() {
     const e = $('#fe').value.trim();
-    if (!emailOk(e)) { $('#fe').classList.add('err'); $('#ferr').textContent = t('badEmail'); return; }
-    $('#fwrap').innerHTML = `<div class="card pad" style="display:grid;gap:10px"><span style="color:var(--ok)">${I('check').replace('<svg', '<svg width="32" height="32"')}</span><h2>${t('checkInbox')}</h2><p class="muted">${t('checkInboxP')}</p></div>`;
+    if (!emailOk(e)) { $('#fe').classList.add('err'); fail('ferr', t('badEmail')); return; }
+    const b = $('#fbtn'); busy(b, true);
+    try {
+      const d = await API.post('/auth/forgot', { email: e });
+      $('#fwrap').innerHTML = d.emailEnabled
+        ? `<div class="card pad" style="display:grid;gap:10px"><span style="color:var(--ok)">${I('check').replace('<svg', '<svg width="32" height="32"')}</span><h2>${t('checkInbox')}</h2><p class="muted">${t('checkInboxP')}</p></div>`
+        : `<div class="card pad" style="display:grid;gap:10px"><span style="color:var(--amber, #B98A2E)">${I('info').replace('<svg', '<svg width="32" height="32"')}</span><h2>${t('noEmailH')}</h2><p class="muted">${t('noEmailP')}</p></div>`;
+    } catch (err) { busy(b, false); fail('ferr', err); }
   },
-  demo() {
-    const n = $('#dn').value.trim(), c = $('#dc').value.trim(), p = $('#dp').value.replace(/[\s-]/g, '');
-    const okP = /^(\+?880|0)1[3-9]\d{8}$/.test(p);
-    $('#dn').classList.toggle('err', n.length < 2); $('#dc').classList.toggle('err', c.length < 2); $('#dp').classList.toggle('err', !okP);
-    if (n.length < 2 || c.length < 2 || !okP) { $('#derr').textContent = t(!okP && n.length >= 2 && c.length >= 2 ? 'badMobile' : 'fixFields'); return; }
-    $('#modal .box').innerHTML = `<span style="color:var(--ok)">${I('check').replace('<svg', '<svg width="36" height="36"')}</span><h3>${t('demoThanks')}</h3><p class="muted">${t('demoThanksP')}</p><button class="btn sec" data-a="closeModal">${t('close')}</button>`;
+  async reset() {
+    const p = $('#rp').value;
+    if (p.length < 8) { $('#rp').classList.add('err'); fail('rerr', t('badPw8')); return; }
+    const b = $('#rbtn'); busy(b, true);
+    try { const d = await API.post('/auth/reset', { token: hashParam('t'), password: p }); await setSession(d); afterAuth(t('pwChanged')); }
+    catch (err) { busy(b, false); fail('rerr', err); }
   },
-  invite() {
-    const n = $('#inn').value.trim(), e = $('#ine').value.trim().toLowerCase(), r = $('#inr').value, err = $('#inerr');
+  async accept() {
+    const n = $('#an').value.trim(), p = $('#ap').value;
+    $('#an').classList.toggle('err', n.length < 2); $('#ap').classList.toggle('err', p.length < 8);
+    if (n.length < 2) { fail('aerr', t('needName')); return; }
+    if (p.length < 8) { fail('aerr', t('badPw8')); return; }
+    const b = $('#abtn'); busy(b, true);
+    try { const d = await API.post('/auth/accept', { token: hashParam('t'), name: n, password: p }); await setSession(d); afterAuth(t('welcomeTeam')); }
+    catch (err) { busy(b, false); fail('aerr', err); }
+  },
+  async password() {
+    const c = $('#pwc').value, n = $('#pwn').value;
+    if (!c) { fail('pwerr', t('badPw')); return; }
+    if (n.length < 8) { $('#pwn').classList.add('err'); fail('pwerr', t('badPw8')); return; }
+    const b = $('#pwbtn'); busy(b, true, t('saving'));
+    try { await API.post('/auth/password', { current: c, next: n }); busy(b, false); $('#pwc').value = ''; $('#pwn').value = ''; fail('pwerr', ''); toast(t('pwChanged')); }
+    catch (err) { busy(b, false); fail('pwerr', err); }
+  },
+  async invite() {
+    const n = $('#inn').value.trim(), e = $('#ine').value.trim().toLowerCase(), r = $('#inr').value;
     $('#inn').classList.toggle('err', n.length < 2); $('#ine').classList.toggle('err', !emailOk(e));
-    if (n.length < 2) { err.textContent = t('needName'); return; }
-    if (!emailOk(e)) { err.textContent = t('badEmail'); return; }
-    if (S.team.some(m => m.email.toLowerCase() === e)) { $('#ine').classList.add('err'); err.textContent = t('dupMember'); return; }
-    S.team.push({ name: n, email: e, role: r, status: 'invited', last: ['Invite sent today', 'আজ আমন্ত্রণ পাঠানো'] });
-    closeModal(); render(); toast(t('inviteSent') + ' ' + e);
+    if (n.length < 2) { fail('inerr', t('needName')); return; }
+    if (!emailOk(e)) { fail('inerr', t('badEmail')); return; }
+    if (S.team.some(m => m.email.toLowerCase() === e)) { $('#ine').classList.add('err'); fail('inerr', t('dupMember')); return; }
+    const b = $('#inbtn'); busy(b, true);
+    try {
+      const d = await API.post('/team', { name: n, email: e, role: r });
+      S.team.push(d.member);
+      closeModal(); render();
+      if (d.emailed) toast(t('inviteSent') + ' ' + e);
+      else linkModal(t('inviteLinkH') + ' · ' + n, t('inviteMsg'), d.inviteUrl);
+    } catch (err) { busy(b, false); fail('inerr', err); }
   },
-  gsearch() { S.db.q = $('#gq').value.trim(); S.db.sec = null; S.db.chap = null; S.db.changed = false; go('database'); }
+  addCmp() {
+    const inp = $('#cmpAdd'); const d = inp.value.replace(/[^0-9]/g, '');
+    const code = d.length === 8 ? d.slice(0, 4) + '.' + d.slice(4, 6) + '.' + d.slice(6) : '';
+    if (!code || !line(code)) { inp.classList.add('err'); toast(t('codeNotFound'), { bad: true }); return; }
+    if (!S.compare.codes.includes(code)) S.compare.codes = S.compare.codes.concat([code]).slice(-6);
+    render();
+  },
+  otherCode() {
+    const inp = $('#ocode'); const d = inp.value.replace(/[^0-9]/g, '');
+    const code = d.length === 8 ? d.slice(0, 4) + '.' + d.slice(4, 6) + '.' + d.slice(6) : '';
+    if (!code || !line(code)) { inp.classList.add('err'); fail('ocerr', t('codeNotFound')); return; }
+    const r = S.rows.find(x => x.id === OTHER_ROW); closeModal();
+    if (!r) return;
+    r.code = code; if (!r.cands.includes(code)) r.cands = r.cands.concat([code]).slice(-4);
+    render(); persist();
+  },
+  gsearch() { S.db.q = $('#gq').value.trim(); S.db.sec = null; S.db.chap = null; S.db.changed = false; S.db.limit = 150; go('database'); }
 };
+async function saveCompany(el, okMsg) {
+  const s = Object.assign({}, S.settings); let bad = false;
+  $$('[data-set]').forEach(inp => { const k = inp.dataset.set; if (inp.type === 'number') { const v = parseFloat(inp.value); const ok = v >= 0 && (k !== 'rate' || v > 0); inp.classList.toggle('err', !ok); if (!ok) bad = true; else s[k] = v; } else { const ok = k !== 'company' || inp.value.trim().length > 1; inp.classList.toggle('err', !ok); if (!ok) bad = true; else s[k] = inp.value.trim(); } });
+  if (bad) { toast(t('fixFields'), { bad: true }); return; }
+  if (s.email && !emailOk(s.email)) { $('#set_email').classList.add('err'); toast(t('badEmail'), { bad: true }); return; }
+  const btn = el && el.tagName === 'BUTTON' ? el : $('[data-a="saveSettings"]');
+  busy(btn, true, t('saving'));
+  try { const r = await API.put('/company', s); S.settings = Object.assign({}, defaultSettings, r.company); busy(btn, false); render(); toast(okMsg || t('settingsSaved')); }
+  catch (e) { busy(btn, false); render(); toast(errMsg(e), { bad: true }); }
+}
+let OTHER_ROW = null;
+function askOtherCode(rowId) {
+  OTHER_ROW = rowId;
+  modal(`<div class="row" style="justify-content:space-between"><h3>${t('otherCodeH')}</h3><button class="btn ghost icon" data-a="closeModal" aria-label="${t('close')}">${I('x')}</button></div>
+    <form data-form="otherCode" novalidate style="display:grid;gap:14px">
+      <label class="f">${t('hsCode')}<input id="ocode" placeholder="0000.00.00" autocomplete="off" inputmode="numeric"></label>
+      <div class="ferr" id="ocerr" role="alert"></div>
+      <button class="btn pri" type="submit">${t('useThisCode')}</button></form>`);
+}
 
 /* ---------- events ---------- */
 document.addEventListener('click', e => {
@@ -1199,9 +1740,11 @@ document.addEventListener('input', e => {
   }
   if (el.dataset.inv) {
     const k = el.dataset.inv; S.inv[k] = el.type === 'number' ? (parseFloat(el.value) || 0) : el.value;
-    refreshA4(); persist(); return;
+    if (k === 'no') S.invTouched = true;
+    refreshA4(); paintInvStatus(); return;
   }
   const k = el.dataset.in;
+  if (k === 'sheetName') { S.sheet.name = el.value.slice(0, 120); persist(); return; }
   if (k === 'fdesc') { S.finder.desc = el.value; el.classList.remove('err'); }
   if (k === 'fmat') S.finder.mat = el.value;
   if (k === 'fuse') S.finder.use = el.value;
@@ -1215,23 +1758,30 @@ document.addEventListener('change', e => {
   const el = e.target;
   if (el.dataset.k && el.dataset.r && el.tagName === 'SELECT') {
     const r = S.rows.find(x => x.id === el.dataset.r); r[el.dataset.k] = el.value;
+    if (el.dataset.k === 'code' && el.value === '__other') { el.value = r.code; askOtherCode(r.id); return; }
     if (el.dataset.k === 'code' && !r.cands.includes(el.value)) r.cands = r.cands.concat([el.value]).slice(-4);
     updateRowDom(r.id); persist(); return;
   }
   if (el.dataset.inv === 'basis') { S.inv.basis = el.value; render(); return; }
+  if (el.dataset.inv && el.tagName === 'SELECT') { S.inv[el.dataset.inv] = el.value; refreshA4(); paintInvStatus(); return; }
   if (el.dataset.ch === 'forg') S.finder.origin = el.value;
   if (el.dataset.ch === 'dbch') { S.db.changed = el.checked; render(); }
-  if (el.dataset.ch === 'mrole') { const m = S.team[+el.dataset.i]; m.role = el.value; persist(); render(); toast(m.name + ' → ' + t(m.role)); }
-  if (el.id === 'fimg') handleImage(el.files[0], (url, name) => { S.finder.img = url; S.finder.imgName = name; S.finder.err = ''; render(); });
+  if (el.dataset.ch === 'mrole') {
+    const m = S.team[+el.dataset.i]; if (!m) return; const old = m.role, role = el.value; el.disabled = true;
+    API.patch('/team/' + m.id, { role }).then(() => { m.role = role; render(); toast(m.name + ' → ' + t(role)); })
+      .catch(err => { m.role = old; render(); toast(errMsg(err), { bad: true }); });
+  }
+  if (el.id === 'fimg') { finderImage(el.files[0]); el.value = ''; }
   if (el.id === 'logoIn') handleImage(el.files[0], url => { S.inv.logo = url; render(); });
   if (el.id === 'sigIn') handleImage(el.files[0], url => { S.inv.sig = url; render(); });
-  if (el.id === 'setLogoIn') handleImage(el.files[0], url => { S.settings.logo = url; persist(); render(); toast(t('logoUpdated')); });
+  if (el.id === 'setLogoIn') { handleImage(el.files[0], url => { S.settings.logo = url; saveCompany(null, t('logoUpdated')); }, { maxSide: 400 }); el.value = ''; }
+  if (el.id === 'csvIn') { csvPicked(el.files[0]); el.value = ''; }
 });
 ['dragover', 'dragleave', 'drop'].forEach(ev => document.addEventListener(ev, e => {
   const d = e.target.closest && e.target.closest('#drop'); if (!d) return;
   e.preventDefault();
   d.classList.toggle('over', ev === 'dragover');
-  if (ev === 'drop') handleImage(e.dataTransfer.files[0], (url, name) => { S.finder.img = url; S.finder.imgName = name; render(); });
+  if (ev === 'drop') finderImage(e.dataTransfer.files[0]);
 }));
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
 window.addEventListener('resize', () => fitA4());
@@ -1241,17 +1791,27 @@ let libP;
 function loadLibs() {
   if (window.html2canvas && window.jspdf) return Promise.resolve();
   const add = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('load')); document.head.appendChild(s); });
-  libP = libP || Promise.all([add('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js'), add('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js')]);
+  libP = libP || Promise.all([add('js/vendor/html2canvas.min.js'), add('js/vendor/jspdf.umd.min.js')]).catch(e => { libP = null; throw e; });
   return libP;
 }
 
 /* ---------- boot ---------- */
-function start(data) {
-  if (data && data.S) { try { Object.assign(S, data.S); } catch (e) { /* ignore */ } }
-  render();
-  const h = window.claude && window.claude.hot;
-  if (h && h.snapshot) h.snapshot(() => ({ S: { finder: Object.assign({}, S.finder, { status: S.finder.status === 'loading' ? 'idle' : S.finder.status }), compare: S.compare, db: S.db, sel: S.sel, inv: S.inv, rows: S.rows } }));
+function setupScreen(code) {
+  const msg = code === 'no_secret' ? t('setupSecret') : t('setupDb');
+  $('#app').innerHTML = `<main class="wrap" style="max-width:560px;padding:80px 20px"><h1 style="font-size:28px;margin-bottom:12px">${t('setupH')}</h1><p class="muted">${esc(msg)}</p><p style="margin-top:20px"><button class="btn pri" onclick="location.reload()">${t('tryAgain')}</button></p></main>`;
 }
-const hot = window.claude && window.claude.hot;
-if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
+async function boot() {
+  API.onExpired(() => { if (!S.auth) return; clearSession(); sessionStorage.setItem('dd_next', location.hash); go('login'); toast(t('sessionExpired'), { bad: true }); });
+  try {
+    const d = await API.get('/auth/me', { quiet: true });
+    if (d.user) await setSession(d);
+    else { S.features = d.features || S.features; S.tariffInfo = d.tariff || null; }
+  } catch (e) {
+    if (e && (e.code === 'no_database' || e.code === 'no_secret')) { setupScreen(e.code); return; }
+    if (!(e && e.status === 401)) toast(errMsg(e), { bad: true });
+  }
+  S.booted = true;
+  render();
+}
+boot();
 }
