@@ -1,1 +1,18 @@
-{ "cleanUrls": true, "headers": [{ "source": "/(img|css|js)/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=3600" }] }] }
+{
+  "cleanUrls": true,
+  "functions": { "api/main.js": { "maxDuration": 60 } },
+  "redirects": [
+    { "source": "/(lib|tests|dev|scripts|node_modules)/:path*", "destination": "/", "permanent": false },
+    { "source": "/(package.json|package-lock.json|README.md|vercel.json)", "destination": "/", "permanent": false }
+  ],
+  "rewrites": [{ "source": "/api/:path*", "destination": "/api/main?route=:path*" }],
+  "headers": [
+    { "source": "/(css|js)/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }] },
+    { "source": "/(img|js/vendor)/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=86400" }] },
+    { "source": "/(.*)", "headers": [
+      { "key": "X-Content-Type-Options", "value": "nosniff" },
+      { "key": "Referrer-Policy", "value": "same-origin" },
+      { "key": "X-Frame-Options", "value": "SAMEORIGIN" }
+    ] }
+  ]
+}

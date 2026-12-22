@@ -635,3 +635,6 @@ img{height:auto}
 .mtop{grid-template-columns:1.5fr 1fr 1fr}
 @media(max-width:760px){.mtop{grid-template-columns:1fr 1fr}.mtop>div:first-child{grid-column:1/-1}}
 @media(max-width:760px){.eyechip{font-size:13px;padding:6px 12px}.hero{padding-top:32px}.hero h1{font-size:44px}html[lang=bn] .hero h1{font-size:40px}}
+
+/* small phones: the top search box has no room, the HS database page has its own search */
+@media (max-width:560px){.top form[role="search"]{display:none}.top{justify-content:space-between}}
