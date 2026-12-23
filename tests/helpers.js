@@ -23,7 +23,7 @@ export function freePort() {
 
 export async function startServer(env) {
   const port = await freePort();
-  const child = spawn(process.execPath, ['dev/server.js'], { cwd: ROOT, env: { ...process.env, PORT: String(port), AUTH_SECRET: 'test-secret-0123456789abcdef0123456789abcdef', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, ['dev/server.js'], { cwd: ROOT, env: { ...process.env, PORT: String(port), BUNDLED_TARIFF: 'off', AUTH_SECRET: 'test-secret-0123456789abcdef0123456789abcdef', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   child.stdout.on('data', d => { log += d; });
   child.stderr.on('data', d => { log += d; });

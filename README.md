@@ -32,9 +32,22 @@ Note on the Gemini free tier: Google may use free-tier prompts to improve its pr
 ## HS codes and tariff data
 
 - `js/hs6.js` holds all 5,612 six-digit codes of HS 2022 (UN Comtrade list, public domain). The finder only shows codes that are in this list or in the loaded tariff. Without a Gemini key, or when the AI is down, it matches by product name (`js/hs-search.js`).
-- No duty rates are built in. Until a tariff is imported, users can type the rates of a code themselves (saved per company), and the app says that official rates are not loaded.
+- `data/bd-tariff-2026-27.csv` holds the Bangladesh tariff for 2026-27: 7,465 eight-digit codes with CD, SD, RD, VAT, AIT and AT. It loads itself on the first request after a deploy (`lib/official-tariff.js`), unless an admin has already activated a tariff. `BUNDLED_TARIFF=off` turns this off.
+- For a code with a blank rate, users can type the rates themselves (saved per company).
 
-To load the NBR Customs Tariff:
+Where the bundled rates come from:
+
+| Column | Source |
+|---|---|
+| Codes, descriptions, units | NBR First Schedule 2026-27, chapters 1 to 98 (nbr.gov.bd, 7 June 2026) |
+| CD, RD, SD, VAT, AIT | Bangladesh Customs online tariff (customs.gov.bd), read on 23 December 2026. Where its CD differs from the First Schedule (6 codes: cashew nuts and dates), the online rate is used |
+| AT | Not published per code. 7.5% (commercial importer rate, Finance Ordinance 2025) where VAT is 15%; 0 for goods that SRO 181/2025 and 139/2026 exempt outright; blank where the exemption depends on the importer, or where VAT is not 15% |
+
+Left blank on purpose: AT for 937 codes, all rates but CD for 34 codes the online tariff does not show (for example 9619.00.00), and rates that are a fixed amount instead of a percentage (sugar, scrap iron, gold), which the description states.
+
+When rates change during the year, import a new file, or update the CSV and raise `revision` in `lib/official-tariff.js`.
+
+To load another tariff file:
 
 1. Save it as CSV (Excel: Save As → CSV UTF-8). Columns: HS code, description, unit, CD, SD, RD, VAT, AIT, AT. HS code, description and CD are required. A missing column or blank cell is stored as "not loaded", never as 0. Write 0 or "-" for no duty.
 2. Log in with an `ADMIN_EMAILS` account, open **Tariff data**, choose the file, press **Check file**, then **Import and activate**. Tick "official" only for the gazetted file.

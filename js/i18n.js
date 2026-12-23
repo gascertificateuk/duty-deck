@@ -270,7 +270,7 @@ window.DD_T = {
   /* ---- backend-connected app ---- */
   notInTariff: ['This code is not in the loaded tariff', 'এই কোডটি লোড করা ট্যারিফে নেই'], notInTariffShort: ['Not in tariff', 'ট্যারিফে নেই'], nearCodes: ['Nearby codes in the tariff', 'ট্যারিফে কাছাকাছি কোড'],
   aiNotesNote: ['AI notes are a guide. Confirm the final code with your C&F agent or customs.', 'এআই নোট শুধু গাইড। চূড়ান্ত কোড সিএন্ডএফ বা কাস্টমসের সাথে মিলিয়ে নিন।'],
-  officialRatesNote: ['Rates from the loaded official tariff.', 'লোড করা অফিসিয়াল ট্যারিফ থেকে রেট।'],
+  officialRatesNote: ['AT is the commercial importer rate; manufacturers and SRO holders may pay less. Confirm the rates with customs before opening an LC. Source:', 'AT হলো বাণিজ্যিক আমদানিকারকের রেট; উৎপাদনকারী বা SRO সুবিধাপ্রাপ্তরা কম দিতে পারেন। এলসি খোলার আগে কাস্টমসে রেট নিশ্চিত করুন। সূত্র:'],
   errGeneric: ['Something went wrong. Please try again.', 'কিছু একটা সমস্যা হয়েছে। আবার চেষ্টা করুন।'], errOffline: ['No internet connection. Check your network and try again.', 'ইন্টারনেট সংযোগ নেই। নেটওয়ার্ক দেখে আবার চেষ্টা করুন।'],
   adminGrp: ['Admin', 'অ্যাডমিন'], nav_tariff: ['Tariff data', 'ট্যারিফ ডেটা'],
   staffJoinNote: ['Joining a team? Ask your owner for an invite link.', 'টিমে যোগ দেবেন? মালিকের কাছে ইনভাইট লিংক চান।'],
