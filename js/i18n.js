@@ -67,7 +67,7 @@ window.DD_T = {
   moneySub: ['20,000 LED bulbs, CIF $8,400, under 8539.52.00. Every head is calculated on its proper base.', '২০,০০০ এলইডি বাল্ব, সিআইএফ $৮,৪০০, কোড 8539.52.00। প্রতিটি খাত তার সঠিক ভিত্তিতে হিসাব করা।'],
   kLanded: ['Landed cost on your sheet', 'আপনার শিটে মোট খরচ'], kLandedSub: ['Across all rows', 'সব সারি মিলিয়ে'], kDutySub: ['Paid at the port', 'বন্দরে পরিশোধযোগ্য'],
   kTti: ['Average tax incidence', 'গড় করভার'], kTtiSub: ['Duty and tax ÷ assessable value', 'শুল্ক ও কর ÷ অ্যাসেসেবল ভ্যালু'], kRows: ['Products costed', 'হিসাব করা পণ্য'], kRowsSub: ['On the current sheet', 'বর্তমান শিটে'],
-  trendH: ['Landed cost and duty by month', 'মাসভিত্তিক মোট খরচ ও শুল্ক'], sampleData: ['Sample data', 'নমুনা ডেটা'], lakh: ['lakh BDT', 'লাখ টাকা'], lakhNote: ['Figures in lakh BDT, July to December 2026.', 'অঙ্ক লাখ টাকায়, জুলাই থেকে ডিসেম্বর ২০২৬।'],
+  trendH: ['Landed cost and duty by month', 'মাসভিত্তিক মোট খরচ ও শুল্ক'], sampleData: ['Sample data', 'নমুনা ডেটা'], lakh: ['lakh BDT', 'লাখ টাকা'], lakhNote: ['Figures in lakh BDT, last 6 months.', 'অঙ্ক লাখ টাকায়, গত ৬ মাস।'],
   whereH: ['Where your landed cost goes', 'আপনার মোট খরচ কোথায় যায়'], taxShare: ['duty & tax share', 'শুল্ক ও করের অংশ'],
   dutyMix: ['Duty mix', 'শুল্কের গঠন'], per100: ['per ৳100 of value', 'প্রতি ৳১০০ মূল্যে'], mixByCode: ['Cost make-up by code', 'কোড অনুযায়ী খরচের গঠন'],
   // auth
@@ -127,9 +127,9 @@ window.DD_T = {
 
   // sources drawer
   srcTariff: ['NBR Customs Tariff 2026-27 line', 'এনবিআর কাস্টমস ট্যারিফ ২০২৬-২৭ লাইন'], srcNotes: ['Section and chapter notes', 'সেকশন ও অধ্যায় নোট'], srcWco: ['WCO explanatory note', 'ডব্লিউসিও ব্যাখ্যামূলক নোট'],
-  whatCheck: ['What to check here', 'এখানে যা দেখবেন'], srcTariffChk: ['the 8-digit line, the unit and every rate column.', '৮ সংখ্যার লাইন, একক ও প্রতিটি রেট কলাম।'],
-  openNbr: ['Open NBR website', 'এনবিআর ওয়েবসাইট খুলুন'], openCustoms: ['Open Bangladesh Customs', 'বাংলাদেশ কাস্টমস খুলুন'], openWco: ['Open WCO HS nomenclature', 'ডব্লিউসিও এইচএস নোমেনক্লেচার খুলুন'],
-  wcoParaphrase: ['Summary in plain words. Read the full note at the source.', 'সহজ ভাষায় সারাংশ। পূর্ণ নোট সূত্রে পড়ুন।'], noNotes: ['No detailed notes in the prototype for this line yet.', 'প্রোটোটাইপে এই লাইনের বিস্তারিত নোট এখনো নেই।'],
+  whatCheck: ['What to check here', 'এখানে যা দেখবেন'], srcTariffChk: ['the full 8-digit line, the unit and every rate.', 'পুরো ৮ সংখ্যার লাইন, একক ও প্রতিটি রেট।'],
+  openNbr: ['Open NBR tariff', 'এনবিআর ট্যারিফ খুলুন'], openCustoms: ['Open Bangladesh Customs', 'বাংলাদেশ কাস্টমস খুলুন'], openWco: ['Open WCO HS nomenclature', 'ডব্লিউসিও এইচএস নোমেনক্লেচার খুলুন'],
+  wcoParaphrase: ['Summary in plain words. Read the full note at the source.', 'সহজ ভাষায় সারাংশ। পূর্ণ নোট সূত্রে পড়ুন।'], noNotes: ['No notes for this code yet. An AI search adds them.', 'এই কোডের নোট এখনো নেই। এআই সার্চ করলে যোগ হবে।'],
   sampleRates: ['Rates shown are samples, not the official NBR 2026-27 tariff, until the owner imports the official file.', 'অফিসিয়াল ফাইল ইমপোর্ট না হওয়া পর্যন্ত দেখানো রেটগুলো নমুনা, এনবিআরের অফিসিয়াল ২০২৬-২৭ ট্যারিফ নয়।'],
 
   // compare
@@ -185,9 +185,9 @@ window.DD_T = {
   piReady: ['PI created from your costing sheet.', 'কস্টিং শিট থেকে পিআই তৈরি হয়েছে।'], ciReady: ['Invoice created from your costing sheet.', 'কস্টিং শিট থেকে ইনভয়েস তৈরি হয়েছে।'],
 
   // database
-  dbSub: ['Search by code or keyword, or browse section, chapter and heading. Each line shows its duty rates.', 'কোড বা কীওয়ার্ড দিয়ে খুঁজুন, অথবা সেকশন, অধ্যায় ও হেডিং ধরে ব্রাউজ করুন। প্রতিটি লাইনে শুল্কহার দেখানো আছে।'],
+  dbSub: ['Every HS code by number, product name or chapter.', 'নম্বর, পণ্যের নাম বা অধ্যায় দিয়ে সব এইচএস কোড।'],
   browse: ['Browse the tariff', 'ট্যারিফ ব্রাউজ করুন'], allSections: ['All sections', 'সব সেকশন'], section: ['Section', 'সেকশন'], chapter: ['Chapter', 'অধ্যায়'],
-  dbSearchPh: ['e.g. 8539 or LED lamp', 'যেমন: 8539 বা এলইডি'], changedOnly: ['Changed in budget only', 'শুধু বাজেটে পরিবর্তিত'], lines: ['tariff lines', 'টি ট্যারিফ লাইন'],
+  dbSearchPh: ['e.g. 8539 or LED lamp', 'যেমন: 8539 বা এলইডি'], changedOnly: ['Changed or your rates only', 'শুধু পরিবর্তিত বা আপনার রেট'], lines: ['tariff lines', 'টি ট্যারিফ লাইন'],
   description: ['Description', 'বর্ণনা'], rates: ['Rates', 'রেট'],
   noLinesH: ['No tariff lines match', 'কোনো ট্যারিফ লাইন মেলেনি'], noLinesP: ['Try a shorter keyword, the first 4 digits of the code, or clear the filters.', 'ছোট কীওয়ার্ড, কোডের প্রথম ৪ সংখ্যা দিয়ে দেখুন, অথবা ফিল্টার মুছে দিন।'], clearFilters: ['Clear filters', 'ফিল্টার মুছুন'],
 
@@ -282,7 +282,7 @@ window.DD_T = {
   needMoreH: ['A few more details will help', 'আরও কিছু তথ্য দিলে ভালো হয়'], notProductP: ['This does not look like an importable product. Try a clearer photo or description.', 'এটি আমদানিযোগ্য পণ্য মনে হচ্ছে না। আরও পরিষ্কার ছবি বা বর্ণনা দিন।'],
   addCode: ['Add code', 'কোড যোগ করুন'], addCodePh: ['e.g. 8516.31.00', 'যেমন 8516.31.00'], cmpEmptyH: ['Add codes to compare', 'তুলনার জন্য কোড যোগ করুন'], cmpEmptyP: ['Run the finder or type an HS code above.', 'ফাইন্ডার চালান অথবা উপরে HS কোড লিখুন।'],
   sheetName: ['Sheet name', 'শিটের নাম'], sheetNamePh: ['e.g. Guangzhou order, March', 'যেমন গুয়াংজু অর্ডার, মার্চ'], allSheets: ['All sheets', 'সব শিট'], newSheet: ['New sheet', 'নতুন শিট'],
-  sameHeading: ['Same heading', 'একই হেডিং'], otherCode: ['Other code…', 'অন্য কোড…'], otherCodeH: ['Use another HS code', 'অন্য HS কোড ব্যবহার করুন'], codeNotFound: ['This code is not in the loaded tariff.', 'এই কোডটি লোড করা ট্যারিফে নেই।'],
+  sameHeading: ['Same heading', 'একই হেডিং'], otherCode: ['Other code…', 'অন্য কোড…'], otherCodeH: ['Use another HS code', 'অন্য HS কোড ব্যবহার করুন'], codeNotFound: ['No such HS code. Check the number.', 'এই এইচএস কোড নেই। নম্বরটি দেখে নিন।'],
   savedInvoices: ['Saved invoices', 'সেভ করা ইনভয়েস'], saveInvoice: ['Save invoice', 'ইনভয়েস সেভ'], showMore: ['Show more', 'আরও দেখুন'], betaFree: ['Free during beta', 'বেটা চলাকালীন ফ্রি'],
   changePw: ['Change password', 'পাসওয়ার্ড পরিবর্তন'], currentPw: ['Current password', 'বর্তমান পাসওয়ার্ড'], you: ['you', 'আপনি'], inviteSentOn: ['Invited', 'আমন্ত্রিত'],
   sheetWord: ['Sheet', 'শিট'], saving: ['Saving…', 'সেভ হচ্ছে…'], saveFailed: ['Could not save. We will retry.', 'সেভ হয়নি। আবার চেষ্টা করা হবে।'], unsaved: ['Unsaved changes', 'সেভ হয়নি এমন পরিবর্তন'], allSaved: ['All changes saved', 'সব পরিবর্তন সেভ হয়েছে'],
@@ -298,7 +298,7 @@ window.DD_T = {
   chooseCsv: ['Choose a CSV file first', 'আগে একটি CSV ফাইল বাছুন'], needLabel: ['Give the tariff a name', 'ট্যারিফের একটি নাম দিন'], checking: ['Checking…', 'যাচাই হচ্ছে…'], importing: ['Importing…', 'ইমপোর্ট হচ্ছে…'], tariffImported: ['Tariff imported and activated', 'ট্যারিফ ইমপোর্ট ও চালু হয়েছে'],
   tariffAdminSub: ['Load the official NBR tariff as a CSV file.', 'অফিসিয়াল NBR ট্যারিফ CSV ফাইল হিসেবে লোড করুন।'], importH: ['Import a tariff file', 'ট্যারিফ ফাইল ইমপোর্ট'], importP: ['Columns: HS code, description, unit, CD, SD, RD, VAT, AIT, AT. Excel: Save As → CSV.', 'কলাম: HS কোড, বিবরণ, ইউনিট, CD, SD, RD, VAT, AIT, AT। Excel: Save As → CSV।'],
   noFile: ['No file chosen', 'কোনো ফাইল বাছা হয়নি'], tariffName: ['Tariff name', 'ট্যারিফের নাম'], fiscalYear: ['Fiscal year', 'অর্থবছর'], sourceNote: ['Source', 'উৎস'], sourcePh: ['e.g. NBR website, published 2026-06-05', 'যেমন NBR ওয়েবসাইট, প্রকাশ ২০২৬-০৬-০৫'],
-  defAit: ['Default AIT %', 'ডিফল্ট AIT %'], defAt: ['Default AT %', 'ডিফল্ট AT %'], defHint: ['Used only when the file has no such column.', 'ফাইলে এই কলাম না থাকলেই শুধু ব্যবহার হবে।'], markOfficial: ['This is the official NBR tariff', 'এটি অফিসিয়াল NBR ট্যারিফ'],
+  defAit: ['Default AIT %', 'ডিফল্ট AIT %'], defAt: ['Default AT %', 'ডিফল্ট AT %'], defHint: ['Used where the file has no value.', 'ফাইলে মান না থাকলে ব্যবহার হবে।'], markOfficial: ['This is the official NBR tariff', 'এটি অফিসিয়াল NBR ট্যারিফ'],
   checkFile: ['Check file', 'ফাইল যাচাই'], importActivate: ['Import and activate', 'ইমপোর্ট ও চালু করুন'], linesFound: ['lines found', 'টি লাইন পাওয়া গেছে'], rowsSkipped: ['rows skipped', 'টি সারি বাদ'], problems: ['Problems', 'সমস্যা'], noProblems: ['No problems found', 'কোনো সমস্যা নেই'],
   versionsH: ['Tariff versions', 'ট্যারিফ ভার্সন'], activeNow: ['Active', 'চালু'], official: ['Official', 'অফিসিয়াল'], sampleWord: ['Sample', 'নমুনা'],
   creating: ['Creating…', 'তৈরি হচ্ছে…'], noEmailH: ['Email is not set up', 'ইমেইল সেটআপ করা নেই'], noEmailP: ['Ask your team owner to send you a new invite or reset link.', 'নতুন ইনভাইট বা রিসেট লিংকের জন্য টিম মালিককে বলুন।'],
@@ -320,4 +320,27 @@ window.DD_T = {
   err_too_large: ['This is too large to save.', 'এটি সেভ করার জন্য অনেক বড়।'], err_image_too_big: ['The image is too large.', 'ছবিটি অনেক বড়।'], err_bad_image: ['Use a PNG, JPG or WebP image.', 'PNG, JPG বা WebP ছবি দিন।'],
   err_cannot_delete: ['The active tariff cannot be deleted. Activate another one first.', 'চালু ট্যারিফ মোছা যাবে না। আগে অন্যটি চালু করুন।'], err_no_items: ['The invoice has no items. Add rows in the costing sheet first.', 'ইনভয়েসে কোনো আইটেম নেই। আগে কস্টিং শিটে সারি যোগ করুন।'],
   err_too_many_rows: ['A sheet can have up to 300 rows.', 'একটি শিটে সর্বোচ্চ ৩০০ সারি থাকতে পারে।'], err_not_found: ['Not found. It may have been deleted.', 'পাওয়া যায়নি। হয়তো মুছে ফেলা হয়েছে।'],
+  // code status and duty rates
+  inTariff: ['In the loaded tariff', 'লোড করা ট্যারিফে আছে'], sixVerified: ['First 6 digits verified', 'প্রথম ৬ সংখ্যা যাচাই করা'], sixDigit: ['HS 2022, 6 digits', 'এইচএস ২০২২, ৬ সংখ্যা'],
+  yourRates: ['Your rates', 'আপনার রেট'], setRates: ['Enter duty rates', 'শুল্কহার দিন'], editRates: ['Change rates', 'রেট বদলান'],
+  ratesMissing: ['Duty rates are not loaded for this code.', 'এই কোডের শুল্কহার লোড করা নেই।'],
+  lastTwo: ['This is the real 6-digit code. Take the last 2 digits from the NBR tariff.', 'এটি আসল ৬ সংখ্যার কোড। শেষ ২ সংখ্যা এনবিআর ট্যারিফ থেকে নিন।'],
+  pickLine: ['Bangladesh 8-digit codes here', 'এখানে বাংলাদেশের ৮ সংখ্যার কোড'],
+  noOfficial: ['Codes are checked against WCO HS 2022. Official NBR duty rates are not loaded yet.', 'কোডগুলো WCO HS 2022 এর সাথে মেলানো। এনবিআরের অফিসিয়াল শুল্কহার এখনো লোড হয়নি।'],
+  noOfficialShort: ['The official NBR tariff is not loaded yet', 'এনবিআরের অফিসিয়াল ট্যারিফ এখনো লোড হয়নি'],
+  unofficialRates: ['Rates from a file that is not marked official:', 'অফিসিয়াল হিসেবে চিহ্নিত নয় এমন ফাইলের রেট:'],
+  wordMatch: ['Match by product name', 'পণ্যের নাম অনুযায়ী মিল'], fit_strong: ['Strong', 'ভালো'], fit_good: ['Possible', 'সম্ভাব্য'], fit_weak: ['Weak', 'দুর্বল'],
+  kwOffOwner: ['Matched by product name. Add a free Gemini API key in Vercel (GEMINI_API_KEY) to get AI reasons and photo search.', 'পণ্যের নাম দিয়ে মেলানো। এআই ব্যাখ্যা ও ছবি দিয়ে খোঁজার জন্য Vercel এ ফ্রি Gemini API কী (GEMINI_API_KEY) যোগ করুন।'],
+  kwOff: ['Matched by product name. The AI finder is not switched on yet.', 'পণ্যের নাম দিয়ে মেলানো। এআই ফাইন্ডার এখনো চালু হয়নি।'],
+  kwBusy: ['The AI could not answer just now, so these are matched by product name. Try again in a minute.', 'এআই এখন উত্তর দিতে পারেনি, তাই পণ্যের নাম দিয়ে মেলানো হয়েছে। এক মিনিট পর আবার চেষ্টা করুন।'],
+  photoNeedsAi: ['Photo search needs the AI finder, which is not switched on yet. Describe the product in words.', 'ছবি দিয়ে খুঁজতে এআই ফাইন্ডার লাগে, যা এখনো চালু হয়নি। পণ্যের বর্ণনা লিখুন।'],
+  needRatesH: ['Enter duty rates to compare', 'তুলনা করতে শুল্কহার দিন'], needRatesP: ['These codes have no loaded rates yet.', 'এই কোডগুলোর রেট এখনো লোড করা নেই।'],
+  ratesH: ['Duty rates for', 'শুল্কহার:'], ratesP: ['Your company uses these rates for this code. Copy them from the NBR tariff or your C&F agent.', 'এই কোডে আপনার কোম্পানি এই রেট ব্যবহার করবে। এনবিআর ট্যারিফ বা আপনার সিএন্ডএফ এজেন্ট থেকে নিন।'],
+  ratesAll: ['Enter all six rates. Use 0 where a tax does not apply.', 'ছয়টি রেটই দিন। কোনো কর না থাকলে ০ দিন।'], saveRates: ['Save rates', 'রেট সেভ করুন'], clearRates: ['Remove my rates', 'আমার রেট মুছুন'],
+  ratesSaved: ['Rates saved for', 'রেট সেভ হয়েছে:'], ratesCleared: ['Your rates were removed', 'আপনার রেট মুছে ফেলা হয়েছে'],
+  codeOrName: ['HS code or product name', 'এইচএস কোড বা পণ্যের নাম'], codeOrNamePh: ['8539.52 or LED bulb', '8539.52 বা এলইডি বাল্ব'],
+  hsLoadFail: ['The HS code list did not load. Refresh the page.', 'এইচএস কোডের তালিকা লোড হয়নি। পেজ রিফ্রেশ করুন।'],
+  unknownRates: ['Lines without a rate, shown as not loaded:', 'রেট ছাড়া লাইন, "লোড করা নেই" দেখানো হবে:'],
+  invNoPrice: ['item(s) have no price', 'টি পণ্যের দাম নেই'], invNoPriceP: ['Enter their duty rates in the costing sheet, then fill the invoice again.', 'কস্টিং শিটে শুল্কহার দিন, তারপর ইনভয়েস আবার পূরণ করুন।'],
+  err_bad_rates: ['Enter all six rates. Use 0 where a tax does not apply.', 'ছয়টি রেটই দিন। কোনো কর না থাকলে ০ দিন।'], err_sample_tariff: ['This is made-up sample data and cannot be used.', 'এটি বানানো নমুনা ডেটা, ব্যবহার করা যাবে না।'],
 };
