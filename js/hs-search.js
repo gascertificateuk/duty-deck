@@ -30,7 +30,7 @@ globalThis.DD_SEARCH = (function () {
     ['bluetooth speaker|speaker|sound box|স্পিকার', '8518.21 8518.22 8518.29'],
     ['microphone|মাইক্রোফোন', '8518.10'],
     ['smart watch|smartwatch|স্মার্ট ওয়াচ', '8517.62 9102.12'],
-    ['laptop|notebook computer|tablet pc|tablet computer|ipad|ল্যাপটপ|ট্যাব', '8471.30'],
+    ['laptop|laptop computer|laptop pc|notebook computer|tablet pc|tablet computer|ipad|ল্যাপটপ|ট্যাব', '8471.30'],
     ['desktop computer|computer|pc|কম্পিউটার', '8471.41 8471.49 8471.50'],
     ['computer keyboard|computer mouse|keyboard mouse|scanner', '8471.60'],
     ['hard disk|hard drive|ssd|solid state drive|হার্ড ডিস্ক', '8471.70 8523.51'],

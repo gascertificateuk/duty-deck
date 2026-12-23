@@ -87,6 +87,8 @@ export async function startFakeAi() {
     if (req.url.includes(':generateContent')) {
       if (text.includes('quota-test')) return json(429, { error: { code: 429, message: 'Resource exhausted', status: 'RESOURCE_EXHAUSTED' } });
       if (text.includes('notfound-test') && req.url.includes('gemini-3.8-flash')) return json(404, { error: { code: 404, message: 'model not found', status: 'NOT_FOUND' } });
+      if (text.includes('busy-test') && req.url.includes('gemini-3.8-flash')) return json(503, { error: { code: 503, message: 'This model is currently experiencing high demand.', status: 'UNAVAILABLE' } });
+      if (text.includes('busy-test') && req.url.includes('gemini-3.6-flash')) return json(429, { error: { code: 429, message: 'Resource exhausted', status: 'RESOURCE_EXHAUSTED' } });
       if (text.includes('badkey-test')) return json(400, { error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT' } });
       if (text.includes('garbage-test')) return json(200, { candidates: [{ content: { role: 'model', parts: [{ text: 'not json at all' }] }, finishReason: 'STOP' }] });
       if (text.includes('safety-test')) return json(200, { candidates: [{ content: { role: 'model', parts: [] }, finishReason: 'SAFETY' }] });
