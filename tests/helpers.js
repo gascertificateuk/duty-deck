@@ -23,7 +23,7 @@ export function freePort() {
 
 export async function startServer(env) {
   const port = await freePort();
-  const child = spawn(process.execPath, ['dev/server.js'], { cwd: ROOT, env: { ...process.env, PORT: String(port), AUTH_SECRET: 'test-secret-0123456789abcdef0123456789abcdef', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, ['dev/server.js'], { cwd: ROOT, env: { ...process.env, PORT: String(port), BUNDLED_TARIFF: 'off', AUTH_SECRET: 'test-secret-0123456789abcdef0123456789abcdef', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   child.stdout.on('data', d => { log += d; });
   child.stderr.on('data', d => { log += d; });
@@ -69,6 +69,7 @@ export const AI_RESULT = {
     { code: '9405.42.00', confidence: 55 },
     { code: '85395100', confidence: 30 },
     { code: '8539.59.00', confidence: 12 },
+    { code: '8539.77.00', confidence: 9 },
     { code: 'bad-code', confidence: 5 }
   ].map(c => ({ ...c, title_en: 'T', title_bn: 'টি', why_en: 'Why', why_bn: 'কেন', steps: [{ en: 'Step', bn: 'ধাপ' }], docs: [{ en: 'BSTI', bn: 'বিএসটিআই' }], mistake_en: 'M', mistake_bn: 'ভুল', legal_note_en: 'Ch 85 Note 12', legal_note_bn: 'নোট', wco_en: 'WCO', wco_bn: 'ডব্লিউসিও', check_en: 'Check', check_bn: 'যাচাই' }))
 };
@@ -89,6 +90,8 @@ export async function startFakeAi() {
       if (text.includes('badkey-test')) return json(400, { error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT' } });
       if (text.includes('garbage-test')) return json(200, { candidates: [{ content: { role: 'model', parts: [{ text: 'not json at all' }] }, finishReason: 'STOP' }] });
       if (text.includes('safety-test')) return json(200, { candidates: [{ content: { role: 'model', parts: [] }, finishReason: 'SAFETY' }] });
+      // the first, short call only asks for headings
+      if (!text.includes('confidence')) return json(200, { candidates: [{ content: { role: 'model', parts: [{ text: '{"headings":["8539","94.05","9999"]}' }] }, finishReason: 'STOP' }] });
       const fenced = text.includes('fence-test');
       const out = JSON.stringify(AI_RESULT);
       return json(200, { candidates: [{ content: { role: 'model', parts: [{ text: fenced ? '```json\n' + out + '\n```' : out }] }, finishReason: 'STOP' }], usageMetadata: {} });
@@ -105,3 +108,13 @@ export async function startFakeAi() {
   await new Promise(r => server.listen(0, r));
   return { url: `http://localhost:${server.address().port}`, calls, stop: () => new Promise(r => server.close(r)) };
 }
+
+/* A small made-up tariff for the tests, imported through the admin page. */
+export const TARIFF_CSV = [
+  'HS Code,Description,Unit,CD,SD,RD,VAT,AIT,AT',
+  '8539.51.00,LED modules,pcs,10,0,0,15,5,5',
+  '8539.52.10,"LED lamps, for vehicles",pcs,25,0,3,15,5,5',
+  '8539.52.90,"LED lamps, other",pcs,25,10,3,15,5,5',
+  '9405.42.00,LED luminaires,pcs,25,20,3,15,5,5',
+  '0402.21.00,Milk powder,kg,10,,0,15,5,5'
+].join('\n');

@@ -1,6 +1,6 @@
 import test, { before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { freshDb, startServer, client, startFakeAi } from './helpers.js';
+import { freshDb, startServer, client, startFakeAi, TARIFF_CSV } from './helpers.js';
 
 let srv, ai, dbUrl;
 const OWNER = { name: 'Arif Hossain', company: 'Meghna Traders', email: 'arif@meghna.test', mobile: '01711555010', password: 'secret-pass-1' };
@@ -48,7 +48,7 @@ describe('auth', () => {
     assert.equal(r.status, 201);
     assert.equal(r.data.user.role, 'owner');
     assert.equal(r.data.company.company, 'Meghna Traders');
-    assert.equal(r.data.tariff.official, false);
+    assert.equal(r.data.tariff, null);
     assert.equal(r.data.features.admin, true);
     assert.equal(r.data.features.ai, true);
     assert.match(r.headers.get('set-cookie'), /HttpOnly/);
@@ -179,16 +179,23 @@ describe('data', () => {
     await other.post('/auth/signup', { ...OWNER, company: 'Other Co', email: 'other@x.test' });
   });
 
-  test('tariff with ETag', async () => {
+  test('no tariff at first: no made-up rates', async () => {
     const r = await o.get('/tariff');
     assert.equal(r.status, 200);
-    assert.equal(r.data.version.official, false);
-    assert.ok(r.data.lines.length >= 20);
-    const led = r.data.lines.find(l => l.c === '8539.52.00');
-    assert.deepEqual(led.r, [25, 0, 3, 15, 5, 5]);
-    assert.deepEqual(led.p, [25, 10, 3, 15, 5, 5]);
-    const etag = r.headers.get('etag');
-    assert.equal((await o.get('/tariff', { headers: { 'if-none-match': etag } })).status, 304);
+    assert.equal(r.data.version, null);
+    assert.deepEqual(r.data.lines, []);
+    assert.equal((await o.get('/auth/me')).data.tariff, null);
+  });
+
+  test('own duty rates per company', async () => {
+    assert.equal((await o.put('/rates/123', { rates: [1, 2, 3, 4, 5, 6] })).data.error, 'bad_code');
+    assert.equal((await o.put('/rates/8539.52', { rates: [25, 0, 3, 15, 5] })).data.error, 'bad_rates');
+    assert.equal((await o.put('/rates/8539.52', { rates: [25, '', 3, 15, 5, 5] })).data.error, 'bad_rates');
+    assert.equal((await o.put('/rates/8539.52', { rates: [25, 0, 3, 15, 5, 7.5] })).status, 200);
+    assert.deepEqual((await o.get('/rates')).data.rates, [{ code: '8539.52', rates: [25, 0, 3, 15, 5, 7.5] }]);
+    assert.deepEqual((await other.get('/rates')).data.rates, []);
+    await o.del('/rates/8539.52');
+    assert.deepEqual((await o.get('/rates')).data.rates, []);
   });
 
   test('costing sheets: create, list, update, isolation, delete rights', async () => {
@@ -262,7 +269,7 @@ describe('data', () => {
     const last = d.data.trend[d.data.trend.length - 1];
     assert.equal(last.landed, 1500);
     assert.equal(last.duty, 400);
-    assert.ok(d.data.updates.some(u => u.code === '8539.52.00'));
+    assert.deepEqual(d.data.updates, []);
   });
 });
 
@@ -275,54 +282,82 @@ describe('AI finder (Gemini)', () => {
     assert.equal((await o.post('/hs/find', { desc: '', image: 'data:image/svg+xml;base64,PHN2Zy8+' })).data.error, 'bad_image');
   });
 
-  test('returns cleaned candidates joined with tariff rates', async () => {
+  test('without a tariff: real 6-digit codes only, no rates', async () => {
     const r = await o.post('/hs/find', { desc: 'LED bulb 9W E27', material: 'plastic', origin: 'China', image: 'data:image/jpeg;base64,/9j/4AAQ', thumb: 'data:image/jpeg;base64,/9j/4AAQ' });
     assert.equal(r.status, 200, JSON.stringify(r.data));
-    const codes = r.data.candidates.map(c => c.code);
-    assert.deepEqual(codes, ['8539.52.00', '9405.42.00', '8539.51.00', '8539.59.00']);
-    assert.deepEqual(r.data.candidates.map(c => c.conf), [91, 55, 30, 12]);
-    assert.equal(r.data.candidates[0].inTariff, true);
-    assert.deepEqual(r.data.candidates[0].line.r, [25, 0, 3, 15, 5, 5]);
-    assert.equal(r.data.candidates[3].inTariff, false);
-    assert.ok(r.data.candidates[3].near.length > 0, 'suggests nearby lines that exist');
+    assert.equal(r.data.mode, 'ai');
+    // 8539.59 and 8539.77 do not exist in HS 2022, so they are dropped
+    assert.deepEqual(r.data.candidates.map(c => c.code), ['8539.52', '9405.42', '8539.51']);
+    assert.deepEqual(r.data.candidates.map(c => c.conf), [91, 55, 30]);
+    assert.equal(r.data.candidates[0].inTariff, false);
+    assert.equal(r.data.candidates[0].line, undefined);
     assert.deepEqual(r.data.candidates[0].info.why, ['Why', 'কেন']);
     assert.deepEqual(r.data.product, ['LED bulb 9W E27', 'এলইডি বাল্ব ৯ ওয়াট E27']);
-    assert.equal(r.data.tariff.official, false);
-    // the request sent to Gemini had the photo and the JSON schema
-    const call = ai.calls.filter(c => c.url.includes(':generateContent')).pop();
-    assert.match(call.url, /gemini-3\.8-flash/);
-    assert.ok(JSON.stringify(call.body).includes('"inlineData"') || JSON.stringify(call.body).includes('"inline_data"'));
-    assert.ok(JSON.stringify(call.body).includes('application/json'));
+    assert.equal(r.data.tariff, null);
+    // two calls: headings, then a choice among codes that exist
+    const calls = ai.calls.filter(c => c.url.includes(':generateContent'));
+    assert.equal(calls.length, 2);
+    assert.match(calls[1].url, /gemini-3\.8-flash/);
+    const body = JSON.stringify(calls[1].body);
+    assert.ok(body.includes('"inlineData"') || body.includes('"inline_data"'));
+    assert.ok(body.includes('application/json'));
+    assert.match(body, /8539\.52  Lamps/);
+    assert.match(body, /9405\.42  /);
+    assert.match(body, /Heading 99\.99 does not exist/);
     const recent = await o.get('/hs/recent');
-    assert.equal(recent.data.searches[0].code, '8539.52.00');
+    assert.equal(recent.data.searches[0].code, '8539.52');
     assert.equal(recent.data.searches[0].conf, 91);
-    const again = await o.get('/hs/' + r.data.id);
-    assert.equal(again.data.candidates.length, 4);
+    assert.equal((await o.get('/hs/' + r.data.id)).data.candidates.length, 3);
   });
 
-  test('falls back to the second model when the first is missing', async () => {
+  test('with a tariff: 8-digit codes and rates from it', async () => {
+    assert.equal((await o.post('/admin/tariff', { csv: TARIFF_CSV, label: 'Test tariff' })).status, 201);
+    const t = await o.get('/tariff');
+    assert.equal(t.data.lines.length, 5);
+    assert.deepEqual(t.data.lines.find(l => l.c === '0402.21.00').r, [10, null, 0, 15, 5, 5], 'a blank rate is unknown, not 0');
+    assert.equal((await o.get('/tariff', { headers: { 'if-none-match': t.headers.get('etag') } })).status, 304);
+    const r = await o.post('/hs/find', { desc: 'LED bulb 9W E27' });
+    // 8539.52.00 is not in this tariff and has two lines: the user picks
+    assert.deepEqual(r.data.candidates.map(c => c.code), ['8539.52', '9405.42.00', '8539.51.00']);
+    assert.deepEqual(r.data.candidates[0].near.map(n => n.c), ['8539.52.10', '8539.52.90']);
+    assert.equal(r.data.candidates[1].inTariff, true);
+    assert.deepEqual(r.data.candidates[1].line.r, [25, 20, 3, 15, 5, 5]);
+    const body = JSON.stringify(ai.calls[ai.calls.length - 1].body);
+    assert.match(body, /8539\.52\.10  LED lamps, for vehicles/);
+    assert.match(body, /8539\.31  /, 'subheadings the tariff lacks are listed with 6 digits');
+  });
+
+  test('uses the second model when the first is missing', async () => {
     const r = await o.post('/hs/find', { desc: 'notfound-test lamp' });
     assert.equal(r.status, 200);
-    assert.equal(r.data.model, 'gemini-2.5-flash');
+    assert.equal(r.data.model, 'gemini-3.6-flash');
   });
 
   test('reads JSON inside a code fence', async () => {
-    assert.equal((await o.post('/hs/find', { desc: 'fence-test lamp' })).status, 200);
+    assert.equal((await o.post('/hs/find', { desc: 'fence-test lamp' })).data.mode, 'ai');
   });
 
-  test('maps AI errors to clear messages', async () => {
-    assert.equal((await o.post('/hs/find', { desc: 'quota-test lamp' })).data.error, 'ai_busy');
-    assert.equal((await o.post('/hs/find', { desc: 'garbage-test lamp' })).data.error, 'ai_error');
+  test('AI trouble: keyword results when there are words, a clear error when not', async () => {
+    const q = await o.post('/hs/find', { desc: 'quota-test led bulb' });
+    assert.equal(q.status, 200);
+    assert.equal(q.data.mode, 'keyword');
+    assert.equal(q.data.aiError, 'ai_busy');
+    assert.equal(q.data.candidates[0].code, '8539.52');
+    assert.equal(q.data.candidates[0].conf, null, 'no made-up confidence');
+    assert.equal(q.data.candidates[0].fit, 'strong');
+    assert.equal((await o.post('/hs/find', { desc: 'garbage-test led bulb' })).data.aiError, 'ai_error');
+    assert.equal((await o.post('/hs/find', { desc: 'badkey-test led bulb' })).data.aiError, 'ai_key');
+    assert.equal((await o.post('/hs/find', { desc: 'quota-testzzzz' })).data.error, 'ai_busy');
     assert.equal((await o.post('/hs/find', { desc: 'safety-test lamp' })).data.error, 'ai_refused');
-    assert.equal((await o.post('/hs/find', { desc: 'badkey-test lamp' })).data.error, 'ai_key');
   });
 
   test('daily limit per company', async () => {
-    // 3 successful searches so far, limit is 6
+    // 4 AI searches so far, limit is 6
     let last;
-    for (let i = 0; i < 4; i++) last = await o.post('/hs/find', { desc: 'LED bulb ' + i });
-    assert.equal(last.status, 429);
-    assert.equal(last.data.error, 'ai_limit');
+    for (let i = 0; i < 3; i++) last = await o.post('/hs/find', { desc: 'LED bulb ' + i });
+    assert.equal(last.data.mode, 'keyword');
+    assert.equal(last.data.aiError, 'ai_limit');
+    assert.equal((await o.post('/hs/find', { desc: '', image: 'data:image/jpeg;base64,/9j/4AAQ' })).status, 429);
   });
 });
 
@@ -349,7 +384,10 @@ describe('admin tariff import', () => {
     assert.ok(dry.data.errors.some(e => e.includes('twice')));
     assert.ok(dry.data.errors.some(e => e.includes('SD')));
     assert.equal((await o.post('/admin/tariff', { csv: 'a,b\n1,2', label: 'x x x' })).status, 400);
-    assert.equal((await o.post('/admin/tariff', { csv: 'HS Code,Description,CD\n85395200,x,1', label: 'Missing cols' })).data.error, 'bad_file');
+    assert.equal((await o.post('/admin/tariff', { csv: 'HS Code,Description,VAT\n85395200,x,1', label: 'No CD' })).data.error, 'bad_file');
+    const cdOnly = await o.post('/admin/tariff', { csv: 'HS Code,Description,CD\n85395200,x,1', label: 'CD only', dryRun: true });
+    assert.deepEqual(cdOnly.data.sample[0].r, [1, null, null, null, null, null]);
+    assert.deepEqual(cdOnly.data.unknown, { SD: 1, RD: 1, VAT: 1, AIT: 1, AT: 1 });
     const withDefaults = await o.post('/admin/tariff', { csv: 'HS Code,Description,CD,SD,RD,VAT\n85395200,x,1,0,0,15', label: 'Defaults', defaults: { ait: 5, at: 5 }, dryRun: true });
     assert.equal(withDefaults.data.count, 1);
     const imp = await o.post('/admin/tariff', { csv: CSV, label: 'NBR Customs Tariff 2026-27', fiscalYear: '2026-27', official: true });
@@ -357,19 +395,21 @@ describe('admin tariff import', () => {
     const t = await o.get('/tariff');
     assert.equal(t.data.version.official, true);
     assert.equal(t.data.lines.length, 3);
-    const led = t.data.lines.find(l => l.c === '8539.52.00');
-    assert.deepEqual(led.r, [25, 5, 3, 15, 5, 5]);
-    assert.deepEqual(led.p, [25, 0, 3, 15, 5, 5], 'remembers the rates it replaced');
-    assert.equal(t.data.lines.find(l => l.c === '0402.21.00').p, undefined, 'unchanged lines have no previous rates');
+    assert.deepEqual(t.data.lines.find(l => l.c === '8539.52.00').r, [25, 5, 3, 15, 5, 5]);
+    assert.equal(t.data.lines.find(l => l.c === '0402.21.00').p, undefined, 'a rate that was unknown before has not changed');
     const me = await o.get('/auth/me');
     assert.equal(me.data.tariff.label, 'NBR Customs Tariff 2026-27');
     const vers = (await o.get('/admin/tariff')).data.versions;
     assert.equal(vers.length, 2);
-    const active = vers.find(v => v.active), sample = vers.find(v => !v.active);
+    const active = vers.find(v => v.active), old = vers.find(v => !v.active);
     assert.equal((await o.del('/admin/tariff/' + active.id)).status, 400);
-    assert.equal((await o.post('/admin/tariff/' + sample.id + '/activate')).status, 200);
+    assert.equal((await o.post('/admin/tariff/' + old.id + '/activate')).status, 200);
     assert.equal((await o.get('/tariff')).data.version.official, false);
     await o.post('/admin/tariff/' + active.id + '/activate');
-    assert.equal((await o.del('/admin/tariff/' + sample.id)).status, 200);
+    const next = await o.post('/admin/tariff', { csv: CSV.replace('pcs,25,5,3', 'pcs,20,5,3'), label: 'Next budget' });
+    assert.equal(next.status, 201);
+    assert.deepEqual((await o.get('/tariff')).data.lines.find(l => l.c === '8539.52.00').p, [25, 5, 3, 15, 5, 5], 'remembers the rates it replaced');
+    assert.equal((await o.get('/dashboard')).data.updates[0].code, '8539.52.00');
+    assert.equal((await o.del('/admin/tariff/' + old.id)).status, 200);
   });
 });

@@ -638,3 +638,10 @@ img{height:auto}
 
 /* small phones: the top search box has no room, the HS database page has its own search */
 @media (max-width:560px){.top form[role="search"]{display:none}.top{justify-content:space-between}}
+
+/* codes without loaded rates */
+.needr{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:12px 14px;border:1px dashed var(--line-2);border-radius:12px;background:var(--surface-2)}
+.linkb{border:0;background:none;padding:0;font:inherit;font-weight:600;color:var(--pri);text-decoration:underline;cursor:pointer}
+button.li{width:100%;text-align:left}
+.rc .chip.code{font-size:13px}
+.drawer h3.code{font-size:24px;letter-spacing:0}

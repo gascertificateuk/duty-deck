@@ -4,6 +4,7 @@ const D = window.DD_DATA; // sample data: landing page visuals and finder exampl
 const T = window.DD_T;
 const HS = window.DD_HS;
 const API = window.DD_API;
+const SX = window.DD_SEARCH;
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const LS = {
@@ -47,21 +48,57 @@ const persist = () => {
   if (S.auth) queueSheetSave();
 };
 
-/* ---------- tariff ---------- */
-let TAR = { version: null, lines: [], map: new Map() };
-const toLine = l => ({ code: l.c, h: l.h, d: [l.en, l.bn || l.en], u: l.u || 'pcs', r: l.r.map(Number), ch: l.p ? { old: l.p } : undefined });
+/* ---------- tariff ----------
+   A line is an 8-digit code of the loaded Bangladesh tariff, or a 6-digit HS 2022
+   code where the tariff has nothing. A rate that is not known is null, never 0.
+   Rates the company typed in itself (OWN) win over both. */
+let TAR = { version: null, lines: [], map: new Map(), bySub: new Map() };
+const OWN = new Map();
+const NO_RATES = [null, null, null, null, null, null];
+const subOf = code => code.slice(0, 7);
+const toLine = l => ({ code: l.c, h: l.h, d: [l.en, l.bn || l.en], u: l.u || 'pcs', r: l.r.map(v => (v === null ? null : Number(v))), ch: l.p ? { old: l.p } : undefined, src: 'tariff' });
 function setTariff(data) {
   const lines = (data.lines || []).map(toLine);
-  TAR = { version: data.version, lines, map: new Map(lines.map(l => [l.code, l])) };
+  const bySub = new Map();
+  lines.forEach(l => { const k = subOf(l.code); if (!bySub.has(k)) bySub.set(k, []); bySub.get(k).push(l); });
+  TAR = { version: data.version, lines, map: new Map(lines.map(l => [l.code, l])), bySub };
 }
 async function loadTariff(force) {
   if (!force && TAR.version && S.tariffInfo && TAR.version.id === S.tariffInfo.id) return;
   const data = await API.get('/tariff');
   if (!data.notModified) setTariff(data);
 }
-const line = code => TAR.map.get(code) || null;
+let hsP = null;
+function loadHs() {
+  hsP = hsP || new Promise((res, rej) => { const el = document.createElement('script'); el.src = 'js/hs6.js'; el.onload = res; el.onerror = () => { hsP = null; rej(new Error('load')); }; document.head.appendChild(el); });
+  return hsP;
+}
+function baseLine(code) {
+  const l = TAR.map.get(code);
+  if (l) return l;
+  // a full code whose last two digits we cannot check is fine only while the tariff has nothing for it
+  const d = code.length > 7 && TAR.bySub.has(subOf(code)) ? '' : SX.sub(code);
+  return d ? { code, h: code.slice(0, 2) + '.' + code.slice(2, 4), d: [d, d], u: 'pcs', r: NO_RATES, src: 'hs6' } : null;
+}
+const line = code => {
+  const l = baseLine(code || ''); if (!l) return null;
+  const own = OWN.get(code);
+  return own ? Object.assign({}, l, { r: own, ch: undefined, own: true }) : l;
+};
+const hasRates = r => r.every(v => v !== null);
+const rated = code => { const l = line(code); return l && hasRates(l.r) ? l : null; };
+/* every line there is: the tariff, and HS 2022 for what the tariff lacks */
+function allLines() {
+  if (allLines.v === TAR && allLines.list) return allLines.list;
+  const list = [];
+  SX.subs().forEach((d, c) => { if (!TAR.bySub.has(c)) list.push(c); });
+  TAR.lines.forEach(l => list.push(l.code));
+  allLines.v = TAR; allLines.list = list.sort();
+  return allLines.list;
+}
 const SAMPLE_MAP = new Map(D.lines.map(l => [l.code, l]));
 const lineS = code => SAMPLE_MAP.get(code); // sample lines for the landing page visuals only
+const hasTariff = () => TAR.lines.length > 0;
 const officialTariff = () => !!(S.tariffInfo && S.tariffInfo.official);
 
 /* ---------- helpers ---------- */
@@ -99,13 +136,13 @@ function rowErrors(row) {
   if (!(row.qty > 0)) e.push('qty');
   if (!(row.price > 0)) e.push('price');
   if (!(row.rate > 0)) e.push('rate');
-  if (!line(row.code)) e.push('code');
+  if (!line(row.code)) e.push('code'); else if (!rated(row.code)) e.push('rates');
   ['freight', 'ins', 'lc', 'cnf', 'transport', 'other'].forEach(k => { if (!(row[k] >= 0)) e.push(k); });
   return e;
 }
 function calcRow(row, code) {
-  const ln = line(code || row.code);
-  if (!ln || rowErrors(row).length) return null;
+  const ln = rated(code || row.code);
+  if (!ln || rowErrors(row).some(x => x !== 'rates' && x !== 'code')) return null;
   const v = row.qty * row.price;
   const cif = row.term === 'FOB' ? v + row.freight + row.ins : row.term === 'CFR' ? v + row.ins : v;
   const cifB = r2(cif * row.rate);
@@ -232,11 +269,13 @@ function openSources(code) {
   d.innerHTML = `<div class="dh"><div><div class="small muted">${t('sources')}</div><h3 class="code">${esc(code)}</h3></div><button class="btn ghost icon" data-a="closeDrawer" aria-label="${t('close')}">${I('x')}</button></div>
   <div class="db">
     ${ln ? `<p class="small muted">${esc(L(ln.d))}</p>` : ''}
-    <div class="src"><div class="k">${t('srcTariff')}</div>${ln ? `<div><b class="code">${esc(code)}</b> · ${esc(L(ln.d))}</div>
-      <div class="rates">${rateChips(ln.r)}</div>` : `<div class="muted">${t('notInTariff')}</div>`}
-      <div class="small muted">${esc(tariffLabel())}</div>
+    <div class="src"><div class="k">${t('srcTariff')}</div>${ln ? `<div class="small">${statusBadge(ln)}</div>
+      <div class="rates">${rateChips(ln.r)}</div>` : `<div class="muted">${t('codeNotFound')}</div>`}
+      ${ln && ln.src === 'tariff' ? `<div class="small muted">${esc(tariffLabel())}</div>` : ''}
+      ${ln ? `<div class="row" style="margin-top:4px"><button class="btn pri sm" data-a="useCode" data-code="${esc(code)}">${I('calc')} ${t('useInCosting')}</button><button class="btn sec sm" data-a="setRates" data-code="${esc(code)}">${t(hasRates(ln.r) ? 'editRates' : 'setRates')}</button></div>` : ''}
       <div class="chk2">${t('whatCheck')}: ${t('srcTariffChk')}</div>
-      <a href="${D.SRC.nbr}" target="_blank" rel="noopener">${t('openNbr')} ${I('ext').replace('<svg', '<svg width="14" height="14"')}</a></div>
+      <a href="${D.SRC.tariff}" target="_blank" rel="noopener">${t('openNbr')} ${I('ext').replace('<svg', '<svg width="14" height="14"')}</a></div>
+    ${(TAR.bySub.get(code) || []).length ? `<div class="src"><div class="k">${t('pickLine')}</div>${nearChips(TAR.bySub.get(code).map(l => l.code))}</div>` : ''}
     ${inf ? `<div class="src"><div class="k">${t('srcNotes')}</div><div>${esc(L(inf.note))}</div>
       <div class="chk2">${t('whatCheck')}: ${esc(L(inf.check))}</div>
       <a href="${D.SRC.customs}" target="_blank" rel="noopener">${t('openCustoms')}</a></div>
@@ -250,9 +289,15 @@ function openSources(code) {
   d.querySelector('button').focus();
 }
 function tariffLabel() { return S.tariffInfo ? S.tariffInfo.label + (S.tariffInfo.fiscalYear ? ' · ' + S.tariffInfo.fiscalYear : '') : ''; }
-function rateNote() { return officialTariff() ? t('officialRatesNote') + ' ' + tariffLabel() + '.' : t('sampleRates'); }
+function rateNote() { return officialTariff() ? t('officialRatesNote') + ' ' + tariffLabel() + '.' : hasTariff() ? t('unofficialRates') + ' ' + tariffLabel() + '.' : t('noOfficial'); }
+/* says how far a code is verified */
+function statusBadge(ln) {
+  const a = ln.src === 'tariff' ? `<span class="badge ok">${t('inTariff')}</span>` : `<span class="badge">${t('sixVerified')}</span>`;
+  return a + (ln.own ? ` <span class="badge or">${t('yourRates')}</span>` : '');
+}
+const nearChips = codes => `<div class="chips">${codes.map(c => { const l = line(c); return `<button class="chip code" data-a="sources" data-code="${esc(c)}" title="${esc(l ? L(l.d) : '')}">${esc(c)}</button>`; }).join('')}</div>`;
 function closeDrawer() { $('#drawer').classList.remove('on'); $('#dscrim').classList.remove('on'); }
-const rateChips = (r, old) => ['CD', 'SD', 'RD', 'VAT', 'AIT', 'AT'].map((k, i) => `<span class="rate">${k} ${old && old[i] !== r[i] ? `<s>${old[i]}%</s> ` : ''}<b>${r[i]}%</b></span>`).join('');
+const rateChips = (r, old) => ['CD', 'SD', 'RD', 'VAT', 'AIT', 'AT'].map((k, i) => `<span class="rate">${k} ${old && old[i] !== null && r[i] !== null && old[i] !== r[i] ? `<s>${old[i]}%</s> ` : ''}<b>${r[i] === null ? '—' : r[i] + '%'}</b></span>`).join('');
 
 /* ---------- routing ---------- */
 const PUBLIC = ['home', 'login', 'signup', 'forgot', 'reset', 'accept'];
@@ -347,10 +392,10 @@ function shell(r, body) {
 const pageHead = (title, sub, actions = '') => `<div class="ph"><div><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ''}</div><div class="row">${actions}</div></div>`;
 
 function dutyTable(r) {
-  const d = duty(10000, r);
+  const all = hasRates(r), d = all ? duty(10000, r) : null;
   return `<table class="dtab"><tbody>
-  ${['CD', 'SD', 'RD', 'VAT', 'AIT', 'AT'].map((k, i) => `<tr><td>${t('d_' + k)}</td><td class="n">${r[i]}%</td></tr>`).join('')}
-  <tr class="tot"><td>${t('totalIncidence')}</td><td class="n">${pct(d.tti.toFixed(2) * 1)}</td></tr></tbody></table>`;
+  ${['CD', 'SD', 'RD', 'VAT', 'AIT', 'AT'].map((k, i) => `<tr><td>${t('d_' + k)}</td><td class="n">${r[i] === null ? '—' : r[i] + '%'}</td></tr>`).join('')}
+  <tr class="tot"><td>${t('totalIncidence')}</td><td class="n">${d ? pct(d.tti.toFixed(2) * 1) : '—'}</td></tr></tbody></table>`;
 }
 
 const isSaved = code => S.saved.some(p => p.code === code);
@@ -358,23 +403,25 @@ function resultCard(c, i) {
   const code = c.code, conf = c.conf, ln = line(code), inf = c.info || S.info[code];
   const cls = conf >= 75 ? 'hi' : conf < 30 ? 'lo' : '';
   const sv = isSaved(code);
-  const title = ln ? L(ln.d) : L(c.title || ['', '']);
+  const title = ln && ln.src === 'tariff' ? L(ln.d) : L(c.title || ['', '']) || (ln ? L(ln.d) : '');
+  const full = ln && hasRates(ln.r);
+  const near = (TAR.bySub.get(subOf(code)) || []).map(l => l.code).filter(x => x !== code).slice(0, 12);
   return `<article class="card rc ${i === 0 ? 'top1' : ''}">
     <div class="row" style="justify-content:space-between">
       <span class="badge ${i === 0 ? 'or' : ''}">${i === 0 ? t('bestMatch') : t('option') + ' ' + (i + 1)}</span>
-      ${ln && ln.ch ? `<span class="badge ok">${t('budgetChanged')}</span>` : ''}
-      ${!ln ? `<span class="badge">${t('notInTariffShort')}</span>` : ''}
+      ${ln ? statusBadge(ln) : ''}
     </div>
     <div><div class="code">${esc(code)}</div><div class="small muted" style="margin-top:2px">${esc(title)}</div></div>
-    <div><div class="row small" style="justify-content:space-between;margin-bottom:6px"><span>${t('confidence')}</span><b class="num">${conf}%</b></div>
-      <div class="meter ${cls}" role="meter" aria-valuenow="${conf}" aria-valuemin="0" aria-valuemax="100" aria-label="${t('confidence')}"><i style="width:${conf}%"></i></div></div>
-    ${ln ? (() => { const sp = shipmentParts(100, code, 100, 0); const dp = sp.parts.filter(p => p.k !== 'goods'); const tot = dp.reduce((a, b) => a + b.v, 0) || 1; return `<div><div class="row small" style="justify-content:space-between;margin-bottom:6px"><span>${t('dutyMix')}</span><span class="muted">${t('per100')}</span></div>${stackBar(dp, tot)}</div>`; })() : ''}
-    ${ln ? dutyTable(ln.r) : `<div class="disc">${I('info')}<span>${t('notInTariff')}</span></div>${c.near && c.near.length ? `<div><div class="small muted" style="margin-bottom:6px">${t('nearCodes')}</div><div class="chips">${c.near.map(n => `<button class="chip code" data-a="sources" data-code="${esc(n.c)}" title="${esc(bn() && n.bn ? n.bn : n.en)}">${esc(n.c)}</button>`).join('')}</div></div>` : ''}`}
+    ${conf === null || conf === undefined ? `<div class="row small" style="justify-content:space-between"><span>${t('wordMatch')}</span><b>${t('fit_' + (c.fit || 'weak'))}</b></div>` : `<div><div class="row small" style="justify-content:space-between;margin-bottom:6px"><span>${t('confidence')}</span><b class="num">${conf}%</b></div>
+      <div class="meter ${cls}" role="meter" aria-valuenow="${conf}" aria-valuemin="0" aria-valuemax="100" aria-label="${t('confidence')}"><i style="width:${conf}%"></i></div></div>`}
+    ${code.length === 7 ? `<div class="disc">${I('info')}<div>${near.length ? `${t('pickLine')}<div style="margin-top:8px">${nearChips(near)}</div>` : t('lastTwo') + ` <a href="${D.SRC.tariff}" target="_blank" rel="noopener">${t('openNbr')}</a>`}</div></div>` : ''}
+    ${full ? `${(() => { const sp = shipmentParts(100, code, 100, 0); const dp = sp.parts.filter(p => p.k !== 'goods'); const tot = dp.reduce((a, b) => a + b.v, 0) || 1; return `<div><div class="row small" style="justify-content:space-between;margin-bottom:6px"><span>${t('dutyMix')}</span><span class="muted">${t('per100')}</span></div>${stackBar(dp, tot)}</div>`; })()}${dutyTable(ln.r)}`
+    : `${ln && ln.r.some(v => v !== null) ? dutyTable(ln.r) : ''}<div class="needr"><span class="small">${t('ratesMissing')}</span><button class="btn sec sm" data-a="setRates" data-code="${esc(code)}">${t('setRates')}</button></div>`}
     ${inf && L(inf.why) ? `<div class="why"><b>${t('whyFits')}</b><br>${esc(L(inf.why))}</div>` : ''}
     <div class="acts">
-      ${ln ? `<button class="btn pri sm" data-a="useCode" data-code="${code}">${I('calc')} ${t('useInCosting')}</button>` : ''}
-      <button class="btn sec sm" data-a="save" data-code="${code}" aria-pressed="${sv}">${I(sv ? 'saved' : 'save')} ${sv ? t('saved') : t('save')}</button>
-      <button class="btn ghost sm" data-a="sources" data-code="${code}">${I('book')} ${t('sources')}</button>
+      ${ln ? `<button class="btn pri sm" data-a="useCode" data-code="${esc(code)}">${I('calc')} ${t('useInCosting')}</button>` : ''}
+      <button class="btn sec sm" data-a="save" data-code="${esc(code)}" aria-pressed="${sv}">${I(sv ? 'saved' : 'save')} ${sv ? t('saved') : t('save')}</button>
+      <button class="btn ghost sm" data-a="sources" data-code="${esc(code)}">${I('book')} ${t('sources')}</button>
     </div>
   </article>`;
 }
@@ -516,7 +563,7 @@ V.home = () => {
     <div class="cols">
       <div><a class="logo" href="#home">${LOGO}<span class="lt"><b>DutyDeck</b><small>${t('brandSub')}</small></span></a><p class="small muted" style="margin-top:12px;max-width:30ch">${t('footAbout')}</p></div>
       <div><h4>${t('product')}</h4><a href="#login">${t('nav_finder')}</a><a href="#login">${t('nav_costing')}</a><a href="#login">${t('nav_invoice')}</a></div>
-      <div><h4>${t('references')}</h4><a href="${D.SRC.nbr}" target="_blank" rel="noopener">NBR</a><a href="${D.SRC.customs}" target="_blank" rel="noopener">Bangladesh Customs</a><a href="${D.SRC.wco}" target="_blank" rel="noopener">WCO</a></div>
+      <div><h4>${t('references')}</h4><a href="${D.SRC.tariff}" target="_blank" rel="noopener">NBR</a><a href="${D.SRC.customs}" target="_blank" rel="noopener">Bangladesh Customs</a><a href="${D.SRC.wco}" target="_blank" rel="noopener">WCO</a></div>
       <div><h4>${t('company')}</h4><a href="#login">${t('logIn')}</a><a href="#signup">${t('createAcc')}</a></div>
     </div>
     <p class="small muted legal">${t('footLegal')}</p>
@@ -616,7 +663,7 @@ function whenStr(iso) {
 }
 function changeText(old, cur) {
   const k = ['CD', 'SD', 'RD', 'VAT', 'AIT', 'AT'];
-  return k.map((n, i) => (old && Number(old[i]) !== Number(cur[i]) ? `${n} ${old[i]}% → ${cur[i]}%` : '')).filter(Boolean).join(', ');
+  return k.map((n, i) => (old && old[i] !== null && cur[i] !== null && Number(old[i]) !== Number(cur[i]) ? `${n} ${old[i]}% → ${cur[i]}%` : '')).filter(Boolean).join(', ');
 }
 function loadDash() {
   if (!S.dash) ensure('dash', () => API.get('/dashboard').then(d => { S.dash = d; }));
@@ -638,15 +685,15 @@ V.dashboard = () => {
   <div class="dash">
     <div style="display:grid;gap:20px;align-content:start">
       <section class="card"><div class="card-h"><h3>${t('recentSearches')}</h3><a href="#finder" class="small">${t('newSearch')}</a></div>
-        <div class="list">${!S.recent ? skList() : S.recent.length ? S.recent.slice(0, 5).map(s => `<button class="li" data-a="openSearch" data-id="${s.id}">${thumb(s.thumb || 'box')}<div class="grow"><div class="t">${esc(s.product ? L(s.product) || s.query.desc : s.query.desc)}</div><div class="small muted">${esc(whenStr(s.createdAt))}${s.by ? ' · ' + esc(s.by) : ''}</div></div>${s.code ? `<span class="code">${esc(s.code)}</span><span class="badge ${s.conf >= 75 ? 'ok' : ''}">${s.conf}%</span>` : ''}</button>`).join('') : emptyRow(t('noSearches'))}</div></section>
+        <div class="list">${!S.recent ? skList() : S.recent.length ? S.recent.slice(0, 5).map(s => `<button class="li" data-a="openSearch" data-id="${s.id}">${thumb(s.thumb || 'box')}<div class="grow"><div class="t">${esc(s.product ? L(s.product) || s.query.desc : s.query.desc)}</div><div class="small muted">${esc(whenStr(s.createdAt))}${s.by ? ' · ' + esc(s.by) : ''}</div></div>${s.code ? `<span class="code">${esc(s.code)}</span>${s.conf ? `<span class="badge ${s.conf >= 75 ? 'ok' : ''}">${s.conf}%</span>` : ''}` : ''}</button>`).join('') : emptyRow(t('noSearches'))}</div></section>
       <section class="card"><div class="card-h"><h3>${t('recentCostings')}</h3><a href="#costing" class="small">${t('openSheet')}</a></div>
         <div class="list">${!S.sheets ? skList() : S.sheets.length ? S.sheets.slice(0, 5).map(c => `<button class="li" data-a="openSheet" data-id="${c.id}"><span class="thumb">${I('calc')}</span><div class="grow"><div class="t">${esc(c.name)}</div><div class="small muted">${c.items} ${t('items')} · ${esc(whenStr(c.updatedAt))}${c.by ? ' · ' + esc(c.by) : ''}</div></div><b class="num">${tk(c.total)}</b></button>`).join('') : emptyRow(t('noSheets'))}</div></section>
     </div>
     <div style="display:grid;gap:20px;align-content:start">
       <section class="card"><div class="card-h"><h3>${t('savedProducts')}</h3><span class="badge">${S.saved.length}</span></div>
-        <div class="list">${S.saved.length ? S.saved.map(p => { const ln = line(p.code); return `<button class="li" data-a="sources" data-code="${esc(p.code)}">${thumb(p.img || 'box')}<div class="grow"><div class="t">${esc(p.name || (ln ? L(ln.d) : p.code))}</div><div class="small muted code">${esc(p.code)}</div></div>${ln ? `<span class="small muted">${t('tti')} ${pct(tti(ln.r).toFixed(1) * 1)}</span>` : ''}</button>`; }).join('') : `<div class="empty" style="padding:28px"><p class="small">${t('noSaved')}</p></div>`}</div></section>
-      <section class="card"><div class="card-h"><h3>${t('tariffUpdates')}</h3><span class="badge or">${officialTariff() ? t('budget') : t('sampleData')}</span></div>
-        <div class="list">${!S.dash ? skList() : S.dash.updates.length ? S.dash.updates.map(u2 => `<a class="li" href="#database" data-a="dbChanged"><div class="grow"><div class="t" style="white-space:normal">${esc(L(u2.d))}</div><div class="small muted"><span class="code">${esc(u2.code)}</span> · ${esc(changeText(u2.p, u2.r))}</div></div>${I('arrow').replace('<svg', '<svg width="18" height="18"')}</a>`).join('') : emptyRow(t('noUpdates'))}</div></section>
+        <div class="list">${S.saved.length ? S.saved.map(p => { const ln = line(p.code); return `<button class="li" data-a="sources" data-code="${esc(p.code)}">${thumb(p.img || 'box')}<div class="grow"><div class="t">${esc(p.name || (ln ? L(ln.d) : p.code))}</div><div class="small muted code">${esc(p.code)}</div></div>${ln && hasRates(ln.r) ? `<span class="small muted">${t('tti')} ${pct(tti(ln.r).toFixed(1) * 1)}</span>` : ''}</button>`; }).join('') : `<div class="empty" style="padding:28px"><p class="small">${t('noSaved')}</p></div>`}</div></section>
+      <section class="card"><div class="card-h"><h3>${t('tariffUpdates')}</h3>${officialTariff() ? `<span class="badge or">${t('budget')}</span>` : ''}</div>
+        <div class="list">${!S.dash ? skList() : S.dash.updates.length ? S.dash.updates.map(u2 => `<a class="li" href="#database" data-a="dbChanged"><div class="grow"><div class="t" style="white-space:normal">${esc(L(u2.d))}</div><div class="small muted"><span class="code">${esc(u2.code)}</span> · ${esc(changeText(u2.p, u2.r))}</div></div>${I('arrow').replace('<svg', '<svg width="18" height="18"')}</a>`).join('') : emptyRow(t(hasTariff() ? 'noUpdates' : 'noOfficialShort'))}</div></section>
     </div>
   </div>`;
 };
@@ -682,7 +729,6 @@ const ORIGINS = ['China', 'India', 'Vietnam', 'Thailand', 'Turkey', 'Japan', 'So
 V.finder = () => {
   const f = S.finder;
   return pageHead(t('nav_finder'), t('finderSub')) + `
-  ${S.features.ai ? '' : `<div class="lock" style="margin-bottom:20px">${I('alert')}<div><b>${t('aiOffH')}</b><div class="small muted">${isOwner() ? t('aiOffOwner') : t('aiOffStaff')}</div></div></div>`}
   <div class="finder">
     <section class="card pad" style="display:grid;gap:16px;align-content:start">
       <div id="drop" class="drop" data-a="pick" tabindex="0" role="button" aria-label="${t('uploadImg')}">
@@ -723,9 +769,10 @@ function finderResults() {
   const qs = res.questions && res.questions.length ? `<div class="disc" style="margin-bottom:16px">${I('info')}<span><b>${t('needMoreH')}</b><br>${res.questions.map(q => esc(L(q))).join('<br>')}</span></div>` : '';
   if (res.status === 'not_a_product' || !res.candidates.length) return `<section class="card empty">${I('search')}<h3>${t('noMatchH')}</h3><p>${t(res.status === 'not_a_product' ? 'notProductP' : 'noMatchP')}</p>${qs}</section>`;
   const comparable = res.candidates.filter(c => line(c.code)).length;
+  const how = res.mode === 'keyword' ? `<div class="disc" style="margin-bottom:16px">${I('info')}<span>${t(res.aiError === 'ai_off' ? (isOwner() ? 'kwOffOwner' : 'kwOff') : 'kwBusy')}</span></div>` : '';
   return `<div class="ph" style="margin-bottom:16px"><div><h2>${t('resultsFor')} “${esc(L(res.product) || f.desc)}”</h2><p>${res.candidates.length} ${t('possibleCodes')} · ${t('origin')}: ${esc((res.query && res.query.origin) || f.origin)}</p></div>
     <div class="row">${comparable > 1 ? `<button class="btn sec" data-a="compareSet">${I('scale')} ${t('compareThese')}</button>` : ''}</div></div>
-    ${qs}
+    ${qs}${how}
     <div class="disc" style="margin-bottom:16px">${I('alert')}<span>${t('disclaimer')} ${rateNote()}</span></div>
     <div class="results">${res.candidates.map((c, i) => resultCard(c, i)).join('')}</div>`;
 }
@@ -733,8 +780,9 @@ function finderResults() {
 V.compare = () => {
   const c = S.compare;
   const rate = S.settings.rate;
-  const rows = c.codes.filter(code => line(code)).map(code => {
-    const ln = line(code);
+  const need = c.codes.filter(code => line(code) && !rated(code));
+  const rows = c.codes.filter(code => rated(code)).map(code => {
+    const ln = rated(code);
     const av = r2(c.value * rate * 1.01);
     const d = duty(av, ln.r);
     const landed = r2(c.value * rate + d.tot);
@@ -751,12 +799,13 @@ V.compare = () => {
       <div class="small muted">${t('rateUsed')}: <b class="num">${bdt(rate)}</b> BDT/USD · ${t('landing1')}</div>
     </div>
     <form data-form="addCmp" class="row" style="margin-top:14px;gap:8px" novalidate>
-      ${rows.map(r => `<span class="chip code" style="display:inline-flex;align-items:center;gap:6px">${esc(r.code)}<button type="button" class="btn ghost" style="min-height:0;padding:0 2px" data-a="rmCmp" data-code="${esc(r.code)}" aria-label="${t('remove')} ${esc(r.code)}">${I('x').replace('<svg', '<svg width="14" height="14"')}</button></span>`).join('')}
+      ${rows.map(r => r.code).concat(need).map(code => `<span class="chip code" style="display:inline-flex;align-items:center;gap:6px">${esc(code)}<button type="button" class="btn ghost" style="min-height:0;padding:0 2px" data-a="rmCmp" data-code="${esc(code)}" aria-label="${t('remove')} ${esc(code)}">${I('x').replace('<svg', '<svg width="14" height="14"')}</button></span>`).join('')}
       <label class="sr" for="cmpAdd">${t('addCode')}</label><input id="cmpAdd" placeholder="${t('addCodePh')}" style="width:180px;min-height:38px" autocomplete="off">
       <button class="btn sec sm" type="submit">${I('plus')} ${t('addCode')}</button>
     </form>
   </section>
-  ${!rows.length ? `<section class="card empty">${I('scale')}<h3>${t('cmpEmptyH')}</h3><p>${t('cmpEmptyP')}</p><a class="btn pri" href="#finder">${t('nav_finder')}</a></section>` : !valid ? `<section class="card empty">${I('alert')}<h3>${t('fixInputs')}</h3><p>${t('fixInputsP')}</p></section>` : `
+  ${need.length ? `<section class="card pad" style="margin-bottom:20px;display:grid;gap:10px"><h3>${t('needRatesH')}</h3><p class="small muted">${t('needRatesP')}</p>${need.map(code => `<div class="needr"><div><b class="code">${esc(code)}</b><div class="small muted">${esc(L(line(code).d))}</div></div><button class="btn sec sm" data-a="setRates" data-code="${esc(code)}">${t('setRates')}</button></div>`).join('')}</section>` : ''}
+  ${!rows.length && need.length ? '' : !rows.length ? `<section class="card empty">${I('scale')}<h3>${t('cmpEmptyH')}</h3><p>${t('cmpEmptyP')}</p><a class="btn pri" href="#finder">${t('nav_finder')}</a></section>` : !valid ? `<section class="card empty">${I('alert')}<h3>${t('fixInputs')}</h3><p>${t('fixInputsP')}</p></section>` : `
   <div class="grid2" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));margin-bottom:20px">
     <section class="card pad"><h3 style="margin-bottom:6px">${t('landedByCode')}</h3><p class="small muted" style="margin-bottom:18px">${t('sameShipment')}</p>
       <div class="bars">${rows.map(r => `<div class="bar ${r.landed === best ? 'best' : ''}"><span class="code small">${r.code}</span><div class="tr"><i style="width:${(r.landed / max * 100).toFixed(1)}%"></i></div><span class="v num small" style="text-align:right"><b>${tk(r.landed)}</b></span></div>`).join('')}</div>
@@ -764,7 +813,7 @@ V.compare = () => {
         <div class="legend">${PART_KEYS.filter(k => k !== 'charges').map(k => `<span><span class="sw" style="background:${PART_COL[k]}"></span>${esc(partName(k))}</span>`).join('')}</div></div>
       <p class="small muted" style="margin-top:14px">${I('info').replace('<svg', '<svg width="14" height="14" style="vertical-align:-2px"')} ${t('aitNote')}</p></section>
     <section class="card pad"><h3 style="margin-bottom:12px">${t('whatDiff')}</h3>
-      ${rows.map(r => `<div class="row" style="justify-content:space-between;padding:10px 0;border-top:1px solid var(--line)"><div><b class="code">${r.code}</b><div class="small muted">${esc(L(r.ln.d))}</div></div><div style="text-align:right"><b class="num">${tk(r.pp)}</b><div class="small muted">${t('perPiece')}</div>${r.landed === best ? `<span class="badge ok">${t('lowest')}</span>` : `<span class="small" style="color:var(--bad)">+${tk(r.landed - best)}</span>`}</div></div>`).join('')}
+      ${rows.map(r => `<div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:16px;padding:10px 0;border-top:1px solid var(--line)"><div><b class="code">${r.code}</b><div class="small muted">${esc(L(r.ln.d))}</div></div><div style="text-align:right"><b class="num">${tk(r.pp)}</b><div class="small muted">${t('perPiece')}</div>${r.landed === best ? `<span class="badge ok">${t('lowest')}</span>` : `<span class="small" style="color:var(--bad)">+${tk(r.landed - best)}</span>`}</div></div>`).join('')}
     </section>
   </div>
   <div class="tw" style="margin-bottom:28px"><table class="stack">
@@ -819,18 +868,19 @@ const totCards = tt => `
   <div class="card tot"><div class="small muted">${t('dutiesTaxes')}</div><div class="v" data-t="tot">${tk(tt.tot)}</div></div>
   <div class="card tot"><div class="small muted">${t('charges')}</div><div class="v" data-t="charges">${tk(tt.charges)}</div></div>
   <div class="card tot hl"><div class="small muted">${t('totalLanded')}</div><div class="v" data-t="landed">${tk(tt.landed)}</div>${tt.bad ? `<div class="small" style="color:#ffb4a8">${tt.bad} ${t('rowsNeedFix')}</div>` : ''}</div>`;
+const rowErrText = (r, err) => (!err.length ? '' : err.length === 1 && err[0] === 'rates' ? `<button class="linkb" data-a="setRates" data-code="${esc(r.code)}">${t('setRates')}</button>` : t('fixRow'));
 function costRow(r, i) {
   const err = rowErrors(r);
   const e = k => err.includes(k) ? 'err' : '';
   const num = (k, cls, step = '0.01', dis = false) => `<input type="number" class="${cls} ${e(k)}" data-r="${r.id}" data-k="${k}" value="${r[k]}" step="${step}" min="0" ${dis ? 'disabled' : ''} aria-label="${t(k === 'ins' ? 'insurance' : k === 'rate' ? 'exRate' : k === 'lc' ? 'lcCharge' : k === 'cnf' ? 'cnfCharge' : k === 'other' ? 'otherCost' : k === 'price' ? 'unitPrice' : k)}">`;
   const codes = Array.from(new Set(r.cands.concat([r.code])));
-  const others = TAR.lines.filter(l => !codes.includes(l.code) && l.code.slice(0, 4) === r.code.slice(0, 4)).slice(0, 40);
+  const others = allLines().filter(c2 => !codes.includes(c2) && c2.slice(0, 4) === r.code.slice(0, 4)).slice(0, 60);
   const c = calcRow(r);
   const cell = (k, cls = '') => `<td class="c ${cls}" data-c="${k}">${c ? bdt(c[k]) : '—'}</td>`;
   return `<tr data-row="${r.id}" class="${S.sel === r.id ? 'sel' : ''}">
     <td class="stick"><div class="row" style="flex-wrap:nowrap;gap:8px"><button class="thumbbtn" data-a="rowImg" data-r="${r.id}" aria-label="${t('rowImage')}">${thumb(r.img)}</button>
-      <div><input class="w3 ${e('name')}" data-r="${r.id}" data-k="name" value="${esc(r.name)}" aria-label="${t('product')}"><div class="rowerr" data-err="${r.id}">${err.length ? t('fixRow') : ''}</div></div></div></td>
-    <td><select class="w3" data-r="${r.id}" data-k="code" aria-label="${t('hsCode')}"><optgroup label="${t('candidates')}">${codes.map(cd => `<option ${cd === r.code ? 'selected' : ''}>${cd}</option>`).join('')}</optgroup>${others.length ? `<optgroup label="${t('sameHeading')}">${others.map(l => `<option>${l.code}</option>`).join('')}</optgroup>` : ''}<option value="__other">${t('otherCode')}</option></select></td>
+      <div><input class="w3 ${e('name')}" data-r="${r.id}" data-k="name" value="${esc(r.name)}" aria-label="${t('product')}"><div class="rowerr" data-err="${r.id}">${rowErrText(r, err)}</div></div></div></td>
+    <td><select class="w3" data-r="${r.id}" data-k="code" aria-label="${t('hsCode')}"><optgroup label="${t('candidates')}">${codes.map(cd => `<option ${cd === r.code ? 'selected' : ''}>${cd}</option>`).join('')}</optgroup>${others.length ? `<optgroup label="${t('sameHeading')}">${others.map(c2 => `<option>${c2}</option>`).join('')}</optgroup>` : ''}<option value="__other">${t('otherCode')}</option></select></td>
     <td>${num('qty', 'w2', '1')}</td>
     <td><select class="w2" data-r="${r.id}" data-k="unit" aria-label="${t('unit')}">${Array.from(new Set(['pcs', 'm', 'kg', 'set', 'pair', 'carton', r.unit].filter(Boolean))).map(u => `<option ${u === r.unit ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></td>
     <td>${num('price', 'w2')}</td>
@@ -856,7 +906,7 @@ function updateRowDom(id, flash = true) {
   const fr = $('input[data-k="freight"]', tr), ins = $('input[data-k="ins"]', tr);
   if (fr) fr.disabled = r.term !== 'FOB';
   if (ins) ins.disabled = r.term === 'CIF';
-  $(`[data-err="${id}"]`).textContent = err.length ? t('fixRow') : '';
+  $(`[data-err="${id}"]`).innerHTML = rowErrText(r, err);
   const c = calcRow(r);
   $$('td[data-c]', tr).forEach(td => {
     const v = c ? bdt(c[td.dataset.c]) : '—';
@@ -874,17 +924,17 @@ function updateSide() {
   const codes = Array.from(new Set(r.cands.concat([r.code]))).filter(c => c === r.code || line(c));
   const opts = codes.map(code => ({ code, c: calcRow(r, code) }));
   const cur = opts.find(o => o.code === r.code);
-  const ok = opts.every(o => o.c);
+  const ok = !!(cur && cur.c), noRates = rowErrors(r).join() === 'rates';
   box.innerHTML = `<section class="card pad" style="display:grid;gap:14px">
     <div><div class="small muted">${t('selectedRow')}</div><h3 style="margin-top:2px">${esc(r.name || '—')}</h3></div>
     ${cur && cur.c ? (() => { const c = cur.c; const parts = PART_KEYS.map(k => ({ k, c: PART_COL[k], v: k === 'goods' ? c.cifB : k === 'charges' ? c.charges : c[k] })); return `<div class="mix"><div class="mixtop"><b class="num">${tk(c.pp)}</b><span class="small muted">${t('perPiece')}</span></div>${stackBar(parts, c.landed)}${partList(parts, c.landed)}</div>`; })() : ''}
-    ${ok ? `<div class="vs">${opts.map(o => { const diff = o.c.landed - cur.c.landed; return `<div class="opt ${o.code === r.code ? 'cur' : ''}">
+    ${ok ? `<div class="vs">${opts.map(o => { if (!o.c) return `<div class="opt"><b class="code">${o.code}</b><div class="small muted">${esc(L(line(o.code).d))}</div><button class="btn sec sm" data-a="setRates" data-code="${o.code}">${t('setRates')}</button></div>`; const diff = o.c.landed - cur.c.landed; return `<div class="opt ${o.code === r.code ? 'cur' : ''}">
       <div class="row"><b class="code">${o.code}</b>${o.code === r.code ? `<span class="badge or">${t('current')}</span>` : `<span class="small" style="font-weight:700;color:${diff < 0 ? 'var(--ok)' : 'var(--bad)'}">${diff < 0 ? t('saves') + ' ' + tk(-diff) : '+' + tk(diff)}</span>`}</div>
       <div class="small muted">${esc(L(line(o.code).d))}</div>
       <div class="row small"><span>${t('landedCost')}</span><b class="num">${tk(o.c.landed)}</b></div>
       <div class="row small"><span>${t('perPiece')}</span><b class="num">${tk(o.c.pp)}</b></div>
       ${o.code !== r.code ? `<button class="btn sec sm" data-a="switchCode" data-r="${r.id}" data-code="${o.code}">${t('useThisCode')}</button>` : ''}</div>`; }).join('')}</div>
-    <p class="small muted">${t('switchNote')}</p>` : `<div class="disc">${I('alert')}<span>${t('fixRowSide')}</span></div>`}
+    <p class="small muted">${t('switchNote')}</p>` : noRates ? `<div class="needr"><span class="small"><b class="code">${esc(r.code)}</b><br>${t('ratesMissing')}</span><button class="btn pri sm" data-a="setRates" data-code="${esc(r.code)}">${t('setRates')}</button></div>` : `<div class="disc">${I('alert')}<span>${t('fixRowSide')}</span></div>`}
   </section>
   <section class="card pad small" style="display:grid;gap:8px"><b>${t('howCalc')}</b><span class="muted">${t('calcRule')}</span></section>`;
 }
@@ -911,6 +961,7 @@ V.invoice = () => {
     <button class="btn sec" data-a="copyInv">${I('copy')} ${t('copyText')}</button>
     <button class="btn sec" data-a="saveInv" id="saveInvBtn">${I('save')} ${S.invId ? t('saveChanges') : t('saveInvoice')}</button>
     <button class="btn pri" data-a="pdf" id="pdfbtn">${I('download')} ${t('downloadPdf')}</button>`) + `
+  <div id="invwarn">${invWarn()}</div>
   <p class="small muted" id="invstat" style="margin:-8px 0 14px">${invStatus()}</p>
   <div class="inv">
     <div class="ed">
@@ -972,6 +1023,11 @@ function invItems() {
     return { name: r.name, code: r.code, qty: r.qty, unit: r.unit, price: unitPrice, amt: r2(unitPrice * r.qty) };
   });
 }
+const invBad = () => invItems().filter(i => !(i.price > 0));
+function invWarn() {
+  const b = invBad(); if (!b.length) return '';
+  return `<div class="disc" style="margin-bottom:14px">${I('alert')}<div><b>${b.length} ${t('invNoPrice')}</b><br>${b.slice(0, 5).map(i => esc(i.name || i.code) + ' (' + esc(i.code) + ')').join(', ')}. ${t('invNoPriceP')} <a href="#costing">${t('openSheet')}</a></div></div>`;
+}
 function a4() {
   const v = S.inv; const items = invItems();
   const cur = v.basis === 'usd' ? 'USD' : 'BDT';
@@ -1001,24 +1057,31 @@ function fitA4() {
   w.style.transform = `scale(${s})`;
   w.style.height = (($('#a4') || w).offsetHeight * s) + 'px';
 }
-function refreshA4() { const w = $('#a4wrap'); if (w) { w.innerHTML = a4(); fitA4(); } }
+function refreshA4() { const w = $('#a4wrap'); if (w) { w.innerHTML = a4(); fitA4(); } const n = $('#invwarn'); if (n) n.innerHTML = invWarn(); }
 
+function dbFind() {
+  const q = S.db.q.trim(), dig = q.replace(/[.\s-]/g, '');
+  let list = allLines();
+  if (q && /^\d+$/.test(dig)) list = list.filter(c => c.replace(/\./g, '').startsWith(dig) || (dig.length === 8 && c === SX.dot(dig).slice(0, 7)));
+  else if (q) {
+    // best matches first, then every line that contains the text as typed
+    const low = q.toLowerCase(), hits = SX.search(q, { max: 60 }).map(h => h.code), top = [];
+    hits.forEach(c => { const own = TAR.bySub.get(c); if (own) own.forEach(l => top.push(l.code)); else top.push(c); });
+    const seen = new Set(top);
+    list = top.concat(low.length < 3 ? [] : list.filter(c => { if (seen.has(c)) return false; const l = baseLine(c); return l.d[0].toLowerCase().includes(low) || l.d[1].includes(q); }));
+  }
+  const sec = S.db.sec && HS.sections.find(x => x.id === S.db.sec);
+  if (S.db.chap) list = list.filter(c => c.startsWith(S.db.chap)); else if (sec) list = list.filter(c => sec.chapters.includes(c.slice(0, 2)));
+  if (S.db.changed) list = list.filter(c => { const l = line(c); return l.ch || l.own; });
+  return list;
+}
 V.database = () => {
-  const q = S.db.q.trim().toLowerCase();
-  const present = new Set(TAR.lines.map(l => l.code.slice(0, 2)));
-  const secs = HS.sections.map(s => ({ ...s, chapters: s.chapters.filter(c => present.has(c)) })).filter(s => s.chapters.length);
+  const secs = HS.sections;
   const chName = c => HS.chapters[c] || [t('chapter') + ' ' + c, t('chapter') + ' ' + c];
-  const q2 = q.replace(/[.\s]/g, '');
-  let list = TAR.lines.filter(l => {
-    if (S.db.changed && !l.ch) return false;
-    if (S.db.chap && l.code.slice(0, 2) !== S.db.chap) return false;
-    if (S.db.sec && !S.db.chap) { const sc = secs.find(s => s.id === S.db.sec); if (!sc || !sc.chapters.includes(l.code.slice(0, 2))) return false; }
-    if (!q) return true;
-    return (q2 && l.code.replace(/\./g, '').includes(q2)) || l.d[0].toLowerCase().includes(q) || l.d[1].includes(q);
-  });
+  const list = dbFind();
   const secObj = secs.find(s => s.id === S.db.sec);
   const crumb = S.db.chap ? `${t('chapter')} ${S.db.chap} · ${L(chName(S.db.chap))}` : secObj ? `${t('section')} ${secObj.id} · ${L(secObj.name)}` : t('allSections');
-  return pageHead(t('nav_database'), t('dbSub'), `<span class="badge or">${esc(S.tariffInfo ? S.tariffInfo.label : '')}</span>`) + `
+  return pageHead(t('nav_database'), t('dbSub'), `<span class="badge or">${esc(S.tariffInfo ? S.tariffInfo.label : 'WCO HS 2022')}</span>`) + `
   <div class="dbl">
     <nav class="card tree" aria-label="${t('browse')}">
       <button class="${!S.db.sec ? 'on' : ''}" data-a="dbAll"><span class="sid">—</span>${t('allSections')}</button>
@@ -1032,7 +1095,7 @@ V.database = () => {
         <label class="chk"><input type="checkbox" id="dbch" data-ch="dbch" ${S.db.changed ? 'checked' : ''}> ${t('changedOnly')}</label>
       </div>
       <div class="small muted">${esc(crumb)} · <span id="dbcount">${list.length}</span> ${t('lines')}</div>
-      <div id="dblist">${dbTable(list.slice(0, S.db.limit))}${list.length > S.db.limit ? `<div class="row" style="justify-content:center;margin-top:12px"><button class="btn sec" data-a="dbMore">${t('showMore')} (${list.length - S.db.limit})</button></div>` : ''}</div>
+      <div id="dblist">${dbTable(list.slice(0, S.db.limit).map(line))}${list.length > S.db.limit ? `<div class="row" style="justify-content:center;margin-top:12px"><button class="btn sec" data-a="dbMore">${t('showMore')} (${list.length - S.db.limit})</button></div>` : ''}</div>
       <div class="disc">${I('info')}<span>${rateNote()}</span></div>
     </div>
   </div>`;
@@ -1040,7 +1103,7 @@ V.database = () => {
 function dbTable(list) {
   if (!list.length) return `<section class="card empty">${I('db')}<h3>${t('noLinesH')}</h3><p>${t('noLinesP')}</p><button class="btn sec" data-a="dbReset">${t('clearFilters')}</button></section>`;
   return `<div class="tw"><table class="stack"><thead><tr><th>${t('hsCode')}</th><th>${t('description')}</th><th>${t('rates')}</th><th class="n">${t('tti')}</th><th></th></tr></thead><tbody>
-    ${list.map(l => `<tr><td><b class="code">${l.code}</b><div class="small muted">${t('unit')}: ${esc(l.u)}</div></td><td style="min-width:220px">${esc(L(l.d))}${l.ch ? `<div style="margin-top:4px"><span class="badge ok">${t('budgetChanged')}</span></div>` : ''}</td><td><div class="rates">${rateChips(l.r, l.ch && l.ch.old)}</div></td><td class="n"><b class="num">${pct(tti(l.r).toFixed(2) * 1)}</b>${l.ch ? `<div class="small muted"><s>${pct(tti(l.ch.old).toFixed(2) * 1)}</s></div>` : ''}</td>
+    ${list.map(l => `<tr><td><b class="code">${l.code}</b><div class="small muted">${l.src === 'tariff' ? `${t('unit')}: ${esc(l.u)}` : t('sixDigit')}</div></td><td style="min-width:220px">${esc(L(l.d))}${l.ch ? `<div style="margin-top:4px"><span class="badge ok">${t('budgetChanged')}</span></div>` : ''}</td><td>${l.r.some(v => v !== null) ? `<div class="rates">${rateChips(l.r, l.ch && l.ch.old)}</div>${l.own ? `<span class="badge or" style="margin-top:4px">${t('yourRates')}</span>` : ''}` : `<button class="btn ghost sm" data-a="setRates" data-code="${l.code}">${t('setRates')}</button>`}</td><td class="n"><b class="num">${hasRates(l.r) ? pct(tti(l.r).toFixed(2) * 1) : '—'}</b>${l.ch && hasRates(l.ch.old) ? `<div class="small muted"><s>${pct(tti(l.ch.old).toFixed(2) * 1)}</s></div>` : ''}</td>
       <td><div class="row" style="flex-wrap:nowrap;gap:4px;justify-content:flex-end"><button class="btn ghost sm" data-a="sources" data-code="${l.code}">${t('sources')}</button><button class="btn sec sm" data-a="useCode" data-code="${l.code}">${t('useInCosting')}</button></div></td></tr>`).join('')}
   </tbody></table></div>`;
 }
@@ -1100,7 +1163,7 @@ async function runFind() {
   const box0 = $('#fdesc');
   if (box0) f.desc = box0.value;
   if (!f.img && f.desc.trim().length < 3) { f.err = t('needInput'); const e = $('#ferr2'); if (e) e.textContent = f.err; if (box0) { box0.classList.add('err'); box0.focus(); } return; }
-  if (!S.features.ai) { f.err = isOwner() ? t('aiOffOwner') : t('aiOffStaff'); const e = $('#ferr2'); if (e) e.textContent = f.err; return; }
+  if (!S.features.ai && f.desc.trim().length < 2) { f.err = t('photoNeedsAi'); const e = $('#ferr2'); if (e) e.textContent = f.err; if (box0) box0.focus(); return; }
   f.err = ''; f.status = 'loading'; f.step = 1; f.result = null;
   const seq = ++findSeq;
   const paint = () => { const box = $('#fres'); if (box && route() === 'finder') box.innerHTML = finderResults(); const b = $('[data-a="find"]'); if (b) b.disabled = f.status === 'loading'; };
@@ -1155,7 +1218,7 @@ function handleImage(file, cb, opts = {}) {
 }
 function newRow(code, extra = {}) {
   const ln = line(code); const s = S.settings;
-  return Object.assign({ id: 'r' + Date.now().toString(36) + Math.floor(Math.random() * 1e3), name: ln ? ln.d[0] : '', img: 'box', code, cands: [code], qty: 1000, unit: (ln && ln.u) || 'pcs', price: 1, term: 'CFR', freight: 0, ins: r2(1000 * 1 * s.insPct / 100), rate: s.rate, lc: r2(1000 * s.rate * s.lcPct / 100), cnf: s.cnf, transport: s.transport, other: 0 }, extra);
+  return Object.assign({ id: 'r' + Date.now().toString(36) + Math.floor(Math.random() * 1e3), name: ln && ln.src === 'tariff' ? ln.d[0] : '', img: 'box', code, cands: [code], qty: 1000, unit: (ln && ln.u) || 'pcs', price: 1, term: 'CFR', freight: 0, ins: r2(1000 * 1 * s.insPct / 100), rate: s.rate, lc: r2(1000 * s.rate * s.lcPct / 100), cnf: s.cnf, transport: s.transport, other: 0 }, extra);
 }
 
 /* ---------- sheets (costing) ---------- */
@@ -1230,13 +1293,14 @@ function paintInvStatus() { const e = $('#invstat'); if (e) e.textContent = invS
 function setInv(inv, id) { S.inv = inv; S.invId = id || null; S.invSavedJson = id ? invJson() : ''; S.invTouched = false; }
 
 /* ---------- session ---------- */
+async function loadOwn() { const d = await API.get('/rates'); OWN.clear(); d.rates.forEach(x => OWN.set(x.code, x.rates)); }
 async function setSession(d) {
   S.auth = d.user;
   S.settings = Object.assign({}, defaultSettings, d.company || {});
   S.features = d.features || {};
   S.tariffInfo = d.tariff;
   S.team = []; S.teamLoaded = false; S.sheets = null; S.recent = null; S.dash = null; S.invList = null;
-  await loadTariff(true);
+  await Promise.all([loadTariff(true), loadHs().catch(() => toast(t('hsLoadFail'), { bad: true })), loadOwn()]);
   API.get('/saved').then(x => { S.saved = x.saved; if (S.booted) render(); }).catch(() => {});
   let last = LS.get('sheet', null);
   if (!last) { try { const l = await API.get('/costings', { quiet: true }); last = l.costings.length ? l.costings[0].id : null; } catch (e) { last = null; } }
@@ -1245,7 +1309,7 @@ async function setSession(d) {
 function clearSession() {
   S.auth = null; S.features = Object.assign({}, S.features, { admin: false }); S.saved = []; S.team = []; S.teamLoaded = false; S.sheets = null; S.recent = null; S.dash = null;
   S.invList = null; setInv(null); S.finder = blankFinder(); S.compare.codes = []; setSheet(null); LS.set('sheet', null);
-  TAR = { version: null, lines: [], map: new Map() };
+  setTariff({ version: null, lines: [] }); OWN.clear();
 }
 function afterAuth(msg) {
   const pending = sessionStorage.getItem('dd_pending');
@@ -1338,7 +1402,8 @@ const A = {
   },
   useCode(el) {
     const code = el.dataset.code;
-    if (!line(code)) { toast(t('notInTariff'), { bad: true }); return; }
+    if (!line(code)) { toast(t('codeNotFound'), { bad: true }); return; }
+    closeDrawer();
     const extra = {};
     const res = S.finder.result;
     if (route() === 'finder' && res) {
@@ -1353,13 +1418,18 @@ const A = {
   },
   newCosting() { /* the link opens the sheet */ },
   addRow() {
-    const first = TAR.lines[0];
-    if (!first) { toast(t('noTariff'), { bad: true }); return; }
-    const code = S.rows.length ? S.rows[S.rows.length - 1].code : first.code;
-    const row = newRow(code, { name: '', img: 'box', cands: [code] });
-    S.rows.push(row); S.sel = row.id; render();
-    const tr = $(`tr[data-row="${row.id}"]`); if (tr) { tr.scrollIntoView({ block: 'center' }); $('input[data-k="name"]', tr).focus(); }
+    pickCode(t('addRow'), code => {
+      const row = newRow(code, { name: '', img: 'box', cands: [code] });
+      S.rows.push(row); S.sel = row.id; render();
+      const tr = $(`tr[data-row="${row.id}"]`); if (tr) { tr.scrollIntoView({ block: 'center' }); $('input[data-k="name"]', tr).focus(); }
+    });
   },
+  setRates(el) { ratesModal(el.dataset.code); },
+  async clearRates(el) {
+    const code = el.dataset.code;
+    try { await API.del('/rates/' + encodeURIComponent(code)); OWN.delete(code); closeModal(); render(); toast(t('ratesCleared')); } catch (e) { toast(errMsg(e), { bad: true }); }
+  },
+  codePick(el) { const fn = PICK; PICK = null; closeModal(); if (fn) fn(el.dataset.code); },
   rowDup(el) { const i = S.rows.findIndex(r => r.id === el.dataset.r); const c = clone(S.rows[i]); NUMK.forEach(k => { if (c[k] === null) c[k] = NaN; }); c.id = 'r' + Date.now().toString(36) + Math.floor(Math.random() * 1e3); c.name = c.name + ' (copy)'; S.rows.splice(i + 1, 0, c); S.sel = c.id; render(); toast(t('rowDuplicated')); },
   rowDel(el) {
     const i = S.rows.findIndex(r => r.id === el.dataset.r); const removed = S.rows.splice(i, 1)[0];
@@ -1448,6 +1518,7 @@ const A = {
     try { await navigator.clipboard.writeText(txt); toast(t('copied')); } catch (e) { toast(t('copyFail'), { bad: true }); }
   },
   async pdf(el) {
+    if (invBad().length) { toast(invBad().length + ' ' + t('invNoPrice'), { bad: true }); return; }
     el.disabled = true; const old = el.innerHTML; el.innerHTML = t('preparing');
     try {
       await loadLibs();
@@ -1455,8 +1526,7 @@ const A = {
       const canvas = await window.html2canvas(node, { scale: 2, backgroundColor: '#ffffff', useCORS: true, onclone: doc => { const w = doc.getElementById('a4wrap'); if (w) w.style.transform = 'none'; } });
       const { jsPDF } = window.jspdf;
       const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
-      const h = canvas.height * 210 / canvas.width;
-      pdf.addImage(canvas.toDataURL('image/jpeg', .92), 'JPEG', 0, 0, 210, Math.min(h, 297));
+      addPages(pdf, canvas, node);
       const blob = pdf.output('blob');
       const dl = window.claude && window.claude.use ? await Promise.race([window.claude.use('downloads'), new Promise(r => setTimeout(() => r(null), 4000))]) : null;
       if (!dl) {
@@ -1584,13 +1654,14 @@ V.tariff = () => {
       <div class="row"><button class="btn sec" data-a="tariffPreview">${t('checkFile')}</button><button class="btn pri" data-a="tariffImport">${I('upload')} ${t('importActivate')}</button></div>
       ${a.preview ? `<div class="card pad" style="display:grid;gap:8px;background:var(--bg)"><b>${a.preview.count} ${t('linesFound')} · ${a.preview.skipped} ${t('rowsSkipped')}</b>
         ${a.preview.errors && a.preview.errors.length ? `<div class="small" style="color:var(--bad)">${a.preview.errorCount} ${t('problems')}:<br>${a.preview.errors.slice(0, 12).map(esc).join('<br>')}</div>` : `<div class="small" style="color:var(--ok)">${t('noProblems')}</div>`}
+        ${a.preview.unknown && Object.keys(a.preview.unknown).length ? `<div class="small" style="color:var(--warn)">${t('unknownRates')} ${Object.entries(a.preview.unknown).map(([k, n]) => `${k} (${n})`).join(', ')}</div>` : ''}
         ${a.preview.sample ? `<div class="tw"><table><thead><tr><th>${t('hsCode')}</th><th>${t('description')}</th><th>${t('rates')}</th></tr></thead><tbody>${a.preview.sample.map(l => `<tr><td class="code">${esc(l.code)}</td><td>${esc(l.en)}</td><td><div class="rates">${rateChips(l.r)}</div></td></tr>`).join('')}</tbody></table></div>` : ''}</div>` : ''}
     </section>
     <section class="card pad" style="display:grid;gap:12px"><h3>${t('versionsH')}</h3>
       ${!a.versions ? skList() : `<div class="tw"><table class="stack"><thead><tr><th>${t('tariffName')}</th><th>${t('lines')}</th><th>${t('status')}</th><th></th></tr></thead><tbody>
       ${a.versions.map(v => `<tr><td><b>${esc(v.label)}</b><div class="small muted">${esc(v.fiscal_year)} · ${esc(whenStr(v.created_at))} · ${esc(v.imported_by)}</div></td><td class="num">${v.line_count}</td>
-        <td>${v.active ? `<span class="badge ok">${t('activeNow')}</span>` : ''} ${v.official ? `<span class="badge navy">${t('official')}</span>` : `<span class="badge">${t('sampleWord')}</span>`}</td>
-        <td style="text-align:right">${v.active ? '' : `<button class="btn sec sm" data-a="tariffActivate" data-id="${v.id}">${t('activate')}</button><button class="btn ghost sm danger" data-a="tariffDelete" data-id="${v.id}">${t('delete')}</button>`}</td></tr>`).join('')}
+        <td>${v.active ? `<span class="badge ok">${t('activeNow')}</span>` : ''} ${v.official ? `<span class="badge navy">${t('official')}</span>` : v.source === 'DutyDeck sample data' ? `<span class="badge">${t('sampleWord')}</span>` : ''}</td>
+        <td style="text-align:right">${v.active ? '' : `${v.source === 'DutyDeck sample data' ? '' : `<button class="btn sec sm" data-a="tariffActivate" data-id="${v.id}">${t('activate')}</button>`}<button class="btn ghost sm danger" data-a="tariffDelete" data-id="${v.id}">${t('delete')}</button>`}</td></tr>`).join('')}
       </tbody></table></div>`}
     </section>
   </div>`;
@@ -1672,20 +1743,24 @@ const F = {
     } catch (err) { busy(b, false); fail('inerr', err); }
   },
   addCmp() {
-    const inp = $('#cmpAdd'); const d = inp.value.replace(/[^0-9]/g, '');
-    const code = d.length === 8 ? d.slice(0, 4) + '.' + d.slice(4, 6) + '.' + d.slice(6) : '';
-    if (!code || !line(code)) { inp.classList.add('err'); toast(t('codeNotFound'), { bad: true }); return; }
-    if (!S.compare.codes.includes(code)) S.compare.codes = S.compare.codes.concat([code]).slice(-6);
-    render();
+    const inp = $('#cmpAdd'), v = inp.value.trim(), code = SX.norm(v);
+    const add = c => { if (!S.compare.codes.includes(c)) S.compare.codes = S.compare.codes.concat([c]).slice(-6); render(); };
+    if (code && line(code)) return add(code);
+    if (v && !/^[\d.\s]+$/.test(v)) return pickCode(t('addCode'), add, v);
+    inp.classList.add('err'); toast(t('codeNotFound'), { bad: true });
   },
-  otherCode() {
-    const inp = $('#ocode'); const d = inp.value.replace(/[^0-9]/g, '');
-    const code = d.length === 8 ? d.slice(0, 4) + '.' + d.slice(4, 6) + '.' + d.slice(6) : '';
-    if (!code || !line(code)) { inp.classList.add('err'); fail('ocerr', t('codeNotFound')); return; }
-    const r = S.rows.find(x => x.id === OTHER_ROW); closeModal();
-    if (!r) return;
-    r.code = code; if (!r.cands.includes(code)) r.cands = r.cands.concat([code]).slice(-4);
-    render(); persist();
+  codeSearch() {
+    const code = SX.norm($('#ocode').value), first = $('#ocres [data-code]');
+    if (code && line(code)) A.codePick({ dataset: { code } }); else if (first) A.codePick(first); else { $('#ocode').classList.add('err'); fail('ocerr', t('codeNotFound')); }
+  },
+  async rates() {
+    const code = $('#rtcode').value, ins = $$('[data-rate]');
+    const v = ins.map(i => (i.value.trim() === '' ? NaN : Number(i.value)));
+    ins.forEach((i, k) => i.classList.toggle('err', !(v[k] >= 0 && v[k] <= 1000)));
+    if (v.some(x => !(x >= 0 && x <= 1000))) { fail('rterr', t('ratesAll')); return; }
+    const b = $('#rtbtn'); busy(b, true, t('saving'));
+    try { const d = await API.put('/rates/' + encodeURIComponent(code), { rates: v }); OWN.set(d.code, d.rates); closeModal(); const y = window.scrollY; render(); window.scrollTo(0, y); toast(t('ratesSaved') + ' ' + d.code); }
+    catch (err) { busy(b, false); fail('rterr', err); }
   },
   gsearch() { S.db.q = $('#gq').value.trim(); S.db.sec = null; S.db.chap = null; S.db.changed = false; S.db.limit = 150; go('database'); }
 };
@@ -1699,14 +1774,41 @@ async function saveCompany(el, okMsg) {
   try { const r = await API.put('/company', s); S.settings = Object.assign({}, defaultSettings, r.company); busy(btn, false); render(); toast(okMsg || t('settingsSaved')); }
   catch (e) { busy(btn, false); render(); toast(errMsg(e), { bad: true }); }
 }
-let OTHER_ROW = null;
-function askOtherCode(rowId) {
-  OTHER_ROW = rowId;
-  modal(`<div class="row" style="justify-content:space-between"><h3>${t('otherCodeH')}</h3><button class="btn ghost icon" data-a="closeModal" aria-label="${t('close')}">${I('x')}</button></div>
-    <form data-form="otherCode" novalidate style="display:grid;gap:14px">
-      <label class="f">${t('hsCode')}<input id="ocode" placeholder="0000.00.00" autocomplete="off" inputmode="numeric"></label>
+/* choose a code by number or by product name */
+let PICK = null;
+function pickCode(title, fn, q = '') {
+  modal(`<div class="row" style="justify-content:space-between"><h3>${esc(title)}</h3><button class="btn ghost icon" data-a="closeModal" aria-label="${t('close')}">${I('x')}</button></div>
+    <form data-form="codeSearch" novalidate style="display:grid;gap:12px">
+      <label class="f">${t('codeOrName')}<input id="ocode" data-in="ocode" value="${esc(q)}" placeholder="${t('codeOrNamePh')}" autocomplete="off"></label>
       <div class="ferr" id="ocerr" role="alert"></div>
-      <button class="btn pri" type="submit">${t('useThisCode')}</button></form>`);
+      <div id="ocres" class="list" style="max-height:50vh;overflow:auto">${codeHits(q)}</div></form>`);
+  PICK = fn;
+  const i = $('#ocode'); if (i) i.focus();
+}
+function codeHits(q) {
+  q = q.trim(); if (q.length < 2) return '';
+  const old = S.db; S.db = { q, sec: null, chap: null, changed: false };
+  let list = dbFind().slice(0, 12); S.db = old;
+  const typed = SX.norm(q); if (typed && line(typed) && !list.includes(typed)) list = [typed].concat(list);
+  return list.map(c => { const l = line(c); return `<button type="button" class="li" data-a="codePick" data-code="${c}"><div class="grow"><b class="code">${c}</b><div class="small muted">${esc(L(l.d))}</div></div></button>`; }).join('') || emptyRow(t('noLinesH'));
+}
+function askOtherCode(rowId) {
+  pickCode(t('otherCodeH'), code => {
+    const r = S.rows.find(x => x.id === rowId); if (!r) return;
+    r.code = code; if (!r.cands.includes(code)) r.cands = r.cands.concat([code]).slice(-4);
+    render(); persist();
+  });
+}
+/* the company's own rates for a code */
+function ratesModal(code) {
+  const ln = line(code); if (!ln) { toast(t('codeNotFound'), { bad: true }); return; }
+  modal(`<div class="row" style="justify-content:space-between"><h3>${t('ratesH')} <span class="code">${esc(code)}</span></h3><button class="btn ghost icon" data-a="closeModal" aria-label="${t('close')}">${I('x')}</button></div>
+    <p class="small muted">${esc(L(ln.d))}</p>
+    <p class="small">${t('ratesP')} <a href="${D.SRC.tariff}" target="_blank" rel="noopener">${t('openNbr')}</a></p>
+    <form data-form="rates" novalidate style="display:grid;gap:14px"><input type="hidden" id="rtcode" value="${esc(code)}">
+      <div class="grid3">${['CD', 'SD', 'RD', 'VAT', 'AIT', 'AT'].map((k, i) => `<label class="f">${k} %<input data-rate="${i}" type="number" min="0" max="1000" step="0.01" inputmode="decimal" value="${ln.r[i] === null ? '' : ln.r[i]}" title="${esc(t('d_' + k))}"></label>`).join('')}</div>
+      <div class="ferr" id="rterr" role="alert"></div>
+      <div class="row"><button class="btn pri" type="submit" id="rtbtn">${t('saveRates')}</button>${ln.own ? `<button type="button" class="btn ghost" data-a="clearRates" data-code="${esc(code)}">${t('clearRates')}</button>` : ''}</div></form>`);
 }
 
 /* ---------- events ---------- */
@@ -1745,6 +1847,7 @@ document.addEventListener('input', e => {
   }
   const k = el.dataset.in;
   if (k === 'sheetName') { S.sheet.name = el.value.slice(0, 120); persist(); return; }
+  if (k === 'ocode') { el.classList.remove('err'); fail('ocerr', ''); clearTimeout(dbT); dbT = setTimeout(() => { const box = $('#ocres'); if (box) box.innerHTML = codeHits(el.value); }, 150); return; }
   if (k === 'fdesc') { S.finder.desc = el.value; el.classList.remove('err'); }
   if (k === 'fmat') S.finder.mat = el.value;
   if (k === 'fuse') S.finder.use = el.value;
@@ -1785,6 +1888,24 @@ document.addEventListener('change', e => {
 }));
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
 window.addEventListener('resize', () => fitA4());
+
+/* A long invoice runs over several A4 pages, cut between rows and blocks. */
+function addPages(pdf, canvas, node) {
+  const sc = canvas.width / node.offsetWidth, page = Math.floor(canvas.width * 297 / 210);
+  const top0 = node.getBoundingClientRect(), k = node.offsetWidth / top0.width;
+  const cuts = $$('tr, .pp, .tots, .sig, .hd', node).map(e => Math.floor((e.getBoundingClientRect().top - top0.top) * k * sc)).sort((a, b) => a - b);
+  let y = 0, n = 0;
+  while (y < canvas.height - 2) {
+    let end = Math.min(canvas.height, y + page);
+    if (end < canvas.height) { const c = cuts.filter(v => v > y + page * 0.3 && v <= end).pop(); if (c) end = c; }
+    const part = document.createElement('canvas'); part.width = canvas.width; part.height = end - y;
+    const cx = part.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, part.width, part.height);
+    cx.drawImage(canvas, 0, y, canvas.width, end - y, 0, 0, canvas.width, end - y);
+    if (n++) pdf.addPage();
+    pdf.addImage(part.toDataURL('image/jpeg', .92), 'JPEG', 0, 0, 210, part.height * 210 / part.width);
+    y = end;
+  }
+}
 
 /* lazy libs for PDF */
 let libP;

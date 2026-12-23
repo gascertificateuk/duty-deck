@@ -1,6 +1,6 @@
 {
   "cleanUrls": true,
-  "functions": { "api/main.js": { "maxDuration": 60 } },
+  "functions": { "api/main.js": { "maxDuration": 60, "includeFiles": "data/**" } },
   "redirects": [
     { "source": "/(lib|tests|dev|scripts|node_modules)/:path*", "destination": "/", "permanent": false },
     { "source": "/(package.json|package-lock.json|README.md|vercel.json)", "destination": "/", "permanent": false }

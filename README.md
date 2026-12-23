@@ -22,18 +22,34 @@ HS code finder, import costing sheet and PI/invoice builder for Bangladeshi impo
 | `RESEND_API_KEY`, `MAIL_FROM` | optional | Send invite and password reset emails through Resend. Without them, invite links are shown in the app to copy or share on WhatsApp. |
 | `AI_PROVIDER` | optional | `gemini` (default) or `claude`. |
 | `ANTHROPIC_API_KEY` | optional | Only when `AI_PROVIDER=claude`. |
-| `GEMINI_MODEL` | optional | Defaults to `gemini-3.8-flash`, falling back to `gemini-2.5-flash`. |
+| `GEMINI_MODEL` | optional | Defaults to `gemini-3.8-flash`, falling back to `gemini-3.6-flash`. |
 | `AI_DAILY_LIMIT` | optional | AI searches per team per day. Default 100. |
 
 4. Redeploy. Open the site, sign up with the email you put in `ADMIN_EMAILS`. You are the Owner of your company.
 
 Note on the Gemini free tier: Google may use free-tier prompts to improve its products, and it has per-minute and per-day limits. For private customer data or heavy use, switch to a paid key.
 
-## Tariff data
+## HS codes and tariff data
 
-A sample tariff (24 lines, clearly labelled "not the official NBR tariff") is loaded on first start. To load the official NBR Customs Tariff 2026-27:
+- `js/hs6.js` holds all 5,612 six-digit codes of HS 2022 (UN Comtrade list, public domain). The finder only shows codes that are in this list or in the loaded tariff. Without a Gemini key, or when the AI is down, it matches by product name (`js/hs-search.js`).
+- `data/bd-tariff-2026-27.csv` holds the Bangladesh tariff for 2026-27: 7,465 eight-digit codes with CD, SD, RD, VAT, AIT and AT. It loads itself on the first request after a deploy (`lib/official-tariff.js`), unless an admin has already activated a tariff. `BUNDLED_TARIFF=off` turns this off.
+- For a code with a blank rate, users can type the rates themselves (saved per company).
 
-1. Save the tariff as CSV (Excel: Save As → CSV UTF-8). Columns: HS code, description, unit, CD, SD, RD, VAT, AIT, AT. Bangla description is optional.
+Where the bundled rates come from:
+
+| Column | Source |
+|---|---|
+| Codes, descriptions, units | NBR First Schedule 2026-27, chapters 1 to 98 (nbr.gov.bd, 7 June 2026) |
+| CD, RD, SD, VAT, AIT | Bangladesh Customs online tariff (customs.gov.bd), read on 23 December 2026. Where its CD differs from the First Schedule (6 codes: cashew nuts and dates), the online rate is used |
+| AT | Not published per code. 7.5% (commercial importer rate, Finance Ordinance 2025) where VAT is 15%; 0 for goods that SRO 181/2025 and 139/2026 exempt outright; blank where the exemption depends on the importer, or where VAT is not 15% |
+
+Left blank on purpose: AT for 937 codes, all rates but CD for 34 codes the online tariff does not show (for example 9619.00.00), and rates that are a fixed amount instead of a percentage (sugar, scrap iron, gold), which the description states.
+
+When rates change during the year, import a new file, or update the CSV and raise `revision` in `lib/official-tariff.js`.
+
+To load another tariff file:
+
+1. Save it as CSV (Excel: Save As → CSV UTF-8). Columns: HS code, description, unit, CD, SD, RD, VAT, AIT, AT. HS code, description and CD are required. A missing column or blank cell is stored as "not loaded", never as 0. Write 0 or "-" for no duty.
 2. Log in with an `ADMIN_EMAILS` account, open **Tariff data**, choose the file, press **Check file**, then **Import and activate**. Tick "official" only for the gazetted file.
 
 Each import is kept as a version. Lines whose rates changed remember the old rates, which the app shows as "changed in budget". For very large files there is a command line version:

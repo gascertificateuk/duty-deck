@@ -3,6 +3,7 @@
 window.DD_DATA = (function () {
   const SRC = {
     nbr: 'https://nbr.gov.bd/',
+    tariff: 'https://nbr.gov.bd/taxtype/tariff-schedule/eng',
     customs: 'https://customs.gov.bd/',
     wco: 'https://www.wcoomd.org/en/topics/nomenclature.aspx'
   };
