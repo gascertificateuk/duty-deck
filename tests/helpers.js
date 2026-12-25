@@ -94,6 +94,7 @@ export async function startFakeAi() {
       if (text.includes('safety-test')) return json(200, { candidates: [{ content: { role: 'model', parts: [] }, finishReason: 'SAFETY' }] });
       // the first, short call only asks for headings
       if (!text.includes('confidence')) return json(200, { candidates: [{ content: { role: 'model', parts: [{ text: '{"headings":["8539","94.05","9999"]}' }] }, finishReason: 'STOP' }] });
+      if (text.includes('question-test')) return json(200, { candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify({ status: 'need_more_info', product_en: 'Cooker', product_bn: '', questions: [{ en: 'Capacity?', bn: '' }], candidates: [] }) }] }, finishReason: 'STOP' }] });
       const fenced = text.includes('fence-test');
       const out = JSON.stringify(AI_RESULT);
       return json(200, { candidates: [{ content: { role: 'model', parts: [{ text: fenced ? '```json\n' + out + '\n```' : out }] }, finishReason: 'STOP' }], usageMetadata: {} });
