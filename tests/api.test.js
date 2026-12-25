@@ -9,7 +9,7 @@ const ROW = { id: 'r1', name: 'LED bulb 9W', img: 'led', code: '8539.52.00', can
 before(async () => {
   ai = await startFakeAi();
   dbUrl = await freshDb('dd_api_test');
-  srv = await startServer({ DATABASE_URL: dbUrl, ADMIN_EMAILS: 'arif@meghna.test', GEMINI_API_KEY: 'fake', GEMINI_BASE_URL: ai.url, AI_DAILY_LIMIT: '6', ANTHROPIC_API_KEY: '' });
+  srv = await startServer({ DATABASE_URL: dbUrl, ADMIN_EMAILS: 'arif@meghna.test', GEMINI_API_KEY: 'fake', GEMINI_BASE_URL: ai.url, AI_DAILY_LIMIT: '7', ANTHROPIC_API_KEY: '' });
 });
 after(async () => { await srv.stop(); await ai.stop(); });
 
@@ -339,6 +339,14 @@ describe('AI finder (Gemini)', () => {
     assert.equal(r.data.model, 'gemini-3.5-flash-lite');
   });
 
+  test('trade names reach the AI, and codes are shown even when it only asks questions', async () => {
+    const r = await o.post('/hs/find', { desc: 'question-test rice cooker' });
+    assert.match(JSON.stringify(ai.calls[ai.calls.length - 1].body), /point to: 8516\.60, 8516\.79/);
+    assert.equal(r.data.mode, 'ai');
+    assert.equal(r.data.questions.length, 1);
+    assert.deepEqual(r.data.candidates.map(c => [c.code.slice(0, 7), c.conf, c.fit]), [['8516.60', null, 'strong'], ['8516.79', null, 'good']]);
+  });
+
   test('reads JSON inside a code fence', async () => {
     assert.equal((await o.post('/hs/find', { desc: 'fence-test lamp' })).data.mode, 'ai');
   });
@@ -358,7 +366,7 @@ describe('AI finder (Gemini)', () => {
   });
 
   test('daily limit per company', async () => {
-    // 4 AI searches so far, limit is 6
+    // 6 AI searches so far, limit is 7
     let last;
     for (let i = 0; i < 3; i++) last = await o.post('/hs/find', { desc: 'LED bulb ' + i });
     assert.equal(last.data.mode, 'keyword');

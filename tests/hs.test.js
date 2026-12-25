@@ -26,7 +26,7 @@ test('common products find the right subheading', () => {
   const cases = {
     'LED bulb 9W, E27 screw cap, 230V, retail box': '8539.52', 'USB-C wall charger 20W for mobile phones': '8504.40', 'laptop charger': '8504.40', 'laptop computer 14 inch': '8471.30',
     'Front disc brake pad set for Toyota Axio, mounted on steel plate': '8708.30', '100% cotton woven fabric, printed floral, plain weave, 130 GSM': '5208.52',
-    'power bank 10000mAh': '8507.60', 'T-shirt cotton': '6109.10', 'smartphone': '8517.13', 'এলইডি বাল্ব ৯ ওয়াট': '8539.52', 'মোবাইল ফোন': '8517.13', 'খেলনা গাড়ি': '9503.00',
+    'rice cooker 1.8 litre': '8516.60', 'থ্রি পিস কাপড়': '5208.52', 'power bank 10000mAh': '8507.60', 'T-shirt cotton': '6109.10', 'smartphone': '8517.13', 'এলইডি বাল্ব ৯ ওয়াট': '8539.52', 'মোবাইল ফোন': '8517.13', 'খেলনা গাড়ি': '9503.00',
     'mobile phone cover': '3926.90', 'sodium bicarbonate': '2836.30', 'frozen shrimp': '0306.17', 'milk powder': '0402.21', '1.5 ton AC': '8415.10'
   };
   for (const [q, code] of Object.entries(cases)) assert.equal(top(q), code, q);
