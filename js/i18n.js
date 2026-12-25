@@ -160,7 +160,7 @@ window.DD_T = {
   switchNote: ['Switch only if the goods genuinely match that line. See the guideline for what it requires.', 'পণ্য সত্যিই সেই লাইনের সাথে মিললে তবেই বদলান। কী লাগবে তা নির্দেশিকায় দেখুন।'],
   fixRowSide: ['Fix the highlighted cells in this row to compare codes.', 'কোড তুলনা করতে এই সারির চিহ্নিত ঘরগুলো ঠিক করুন।'],
   howCalc: ['How it is calculated', 'যেভাবে হিসাব হয়'],
-  calcRule: ['CIF = FOB + freight + insurance. AV = CIF × rate × 1.01. CD, RD, AIT on AV. SD on AV+CD+RD. VAT, AT on AV+CD+RD+SD. Landed = CIF in BDT + all duties + LC + C&F + transport + other. Each figure is rounded to 2 decimals.', 'সিআইএফ = এফওবি + ফ্রেইট + ইন্স্যুরেন্স। এভি = সিআইএফ × হার × ১.০১। সিডি, আরডি, এআইটি এভির ওপর। এসডি এভি+সিডি+আরডি এর ওপর। ভ্যাট, এটি এভি+সিডি+আরডি+এসডি এর ওপর। মোট খরচ = টাকায় সিআইএফ + সব শুল্ক + এলসি + সিএন্ডএফ + পরিবহন + অন্যান্য। প্রতিটি সংখ্যা ২ দশমিকে রাউন্ড করা।'],
+  calcRule: ['CIF = FOB + freight + insurance. AV = CIF × rate × 1.01; if you enter an assessed price that is higher, AV = assessed price × qty × rate × 1.01 (insurance) × 1.01. CD, RD, AIT on AV. SD on AV+CD+RD. VAT, AT on AV+CD+RD+SD. Landed = CIF in BDT + all duties + LC + C&F + transport + other. Each figure is rounded to 2 decimals.', 'সিআইএফ = এফওবি + ফ্রেইট + ইন্স্যুরেন্স। এভি = সিআইএফ × হার × ১.০১; বেশি কোনো শুল্কায়ন মূল্য দিলে এভি = শুল্কায়ন মূল্য × পরিমাণ × হার × ১.০১ (ইন্স্যুরেন্স) × ১.০১। সিডি, আরডি, এআইটি এভির ওপর। এসডি এভি+সিডি+আরডি এর ওপর। ভ্যাট, এটি এভি+সিডি+আরডি+এসডি এর ওপর। মোট খরচ = টাকায় সিআইএফ + সব শুল্ক + এলসি + সিএন্ডএফ + পরিবহন + অন্যান্য। প্রতিটি সংখ্যা ২ দশমিকে রাউন্ড করা।'],
   codeSwitched: ['Row updated to', 'সারি আপডেট হয়েছে:'],
 
   // invoice
@@ -343,4 +343,13 @@ window.DD_T = {
   unknownRates: ['Lines without a rate, shown as not loaded:', 'রেট ছাড়া লাইন, "লোড করা নেই" দেখানো হবে:'],
   invNoPrice: ['item(s) have no price', 'টি পণ্যের দাম নেই'], invNoPriceP: ['Enter their duty rates in the costing sheet, then fill the invoice again.', 'কস্টিং শিটে শুল্কহার দিন, তারপর ইনভয়েস আবার পূরণ করুন।'],
   err_bad_rates: ['Enter all six rates. Use 0 where a tax does not apply.', 'ছয়টি রেটই দিন। কোনো কর না থাকলে ০ দিন।'], err_sample_tariff: ['This is made-up sample data and cannot be used.', 'এটি বানানো নমুনা ডেটা, ব্যবহার করা যাবে না।'],
+  customsValue: ['Customs assessment value', 'কাস্টমস শুল্কায়ন মূল্য'], assessedAvg: ['Avg. assessed value', 'গড় শুল্কায়ন মূল্য'], assessedAvgBond: ['Avg. assessed value (bond)', 'গড় শুল্কায়ন মূল্য (বন্ড)'],
+  assessedCom: ['Commercial imports (IM-4), average assessed', 'বাণিজ্যিক আমদানি (IM-4), গড় শুল্কায়ন মূল্য'], assessedBond: ['Bond imports (IM-7), average assessed', 'বন্ড আমদানি (IM-7), গড় শুল্কায়ন মূল্য'],
+  monthRange: ['Monthly averages', 'মাসিক গড়'], latest: ['latest', 'সর্বশেষ'], overInvoice: ['Assessed about {n}% above the invoice value on average', 'গড়ে ইনভয়েস মূল্যের চেয়ে প্রায় {n}% বেশি ধরা হয়েছে'],
+  noAssessed: ['NBR shows no recent imports of 10 kg or more under this code.', 'এই কোডে সাম্প্রতিক ১০ কেজি বা তার বেশি আমদানির তথ্য এনবিআরে নেই।'],
+  minValue: ['Minimum value (SRO)', 'ন্যূনতম মূল্য (SRO)'], minValueSro: ['Minimum value, SRO 189/2026', 'ন্যূনতম মূল্য, এসআরও ১৮৯/২০২৬'], minLines: ['minimum values', 'টি ন্যূনতম মূল্য'], noMin: ['No minimum value is set for this code.', 'এই কোডে কোনো ন্যূনতম মূল্য নির্ধারিত নেই।'],
+  valueChk: ['The averages mix brands, sizes and origins and include insurance and landing charge. Customs can assess your goods higher, even above the minimum.', 'গড়ের মধ্যে নানা ব্র্যান্ড, সাইজ ও দেশের পণ্য আছে, ইন্স্যুরেন্স ও ল্যান্ডিং চার্জসহ। কাস্টমস আপনার পণ্যের মূল্য আরও বেশি, এমনকি ন্যূনতমের চেয়েও বেশি ধরতে পারে।'],
+  valueSrc: ['NBR monthly import statements,', 'এনবিআরের মাসিক আমদানি বিবরণী,'], monthsN: ['months published', 'মাস প্রকাশিত'], openStatements: ['NBR statements', 'এনবিআর বিবরণী'], openMinSro: ['Minimum value SRO', 'ন্যূনতম মূল্যের এসআরও'],
+  aval: ['Assessed price (USD/unit)', 'শুল্কায়ন মূল্য (USD/একক)'], avalPh: ['optional', 'ঐচ্ছিক'], avalTip: ['CFR price per unit that customs uses, if higher than your invoice. Duty is then counted on it.', 'কাস্টমস যে একক মূল্য (CFR) ধরে, যদি ইনভয়েসের চেয়ে বেশি হয়। তখন শুল্ক এর ওপর হিসাব হবে।'],
+  useVal: ['Use', 'নিন'], dutyOnAssessed: ['Duty is on the assessed price', 'শুল্ক শুল্কায়ন মূল্যের ওপর'], belowMin: ['Your price is below the SRO minimum. Customs will count duty on the minimum value or higher.', 'আপনার মূল্য এসআরও ন্যূনতমের নিচে। কাস্টমস ন্যূনতম বা তার বেশি মূল্যে শুল্ক হিসাব করবে।'],
 };
