@@ -2,6 +2,8 @@
    Rates are SAMPLE values for the prototype, not the official NBR 2026-27 tariff. */
 window.DD_DATA = (function () {
   const SRC = {
+    statements: 'https://nbr.gov.bd/publications/customs/eng',
+    minValue: 'https://nbr.gov.bd/uploads/sros/189._SRO-226-2025-MV-Del-New_.pdf',
     nbr: 'https://nbr.gov.bd/',
     tariff: 'https://nbr.gov.bd/taxtype/tariff-schedule/eng',
     customs: 'https://customs.gov.bd/',
