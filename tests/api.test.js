@@ -333,6 +333,12 @@ describe('AI finder (Gemini)', () => {
     assert.equal(r.data.model, 'gemini-3.6-flash');
   });
 
+  test('an overloaded model and a used-up limit hand over to the next model', async () => {
+    const r = await o.post('/hs/find', { desc: 'busy-test lamp' });
+    assert.equal(r.data.mode, 'ai');
+    assert.equal(r.data.model, 'gemini-3.5-flash-lite');
+  });
+
   test('reads JSON inside a code fence', async () => {
     assert.equal((await o.post('/hs/find', { desc: 'fence-test lamp' })).data.mode, 'ai');
   });

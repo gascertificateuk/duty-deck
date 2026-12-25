@@ -22,7 +22,7 @@ HS code finder, import costing sheet and PI/invoice builder for Bangladeshi impo
 | `RESEND_API_KEY`, `MAIL_FROM` | optional | Send invite and password reset emails through Resend. Without them, invite links are shown in the app to copy or share on WhatsApp. |
 | `AI_PROVIDER` | optional | `gemini` (default) or `claude`. |
 | `ANTHROPIC_API_KEY` | optional | Only when `AI_PROVIDER=claude`. |
-| `GEMINI_MODEL` | optional | Defaults to `gemini-3.8-flash`, falling back to `gemini-3.6-flash`. |
+| `GEMINI_MODEL` | optional | Defaults to `gemini-3.8-flash`, then `gemini-3.6-flash` and `gemini-3.5-flash-lite` when one is busy. |
 | `AI_DAILY_LIMIT` | optional | AI searches per team per day. Default 100. |
 
 4. Redeploy. Open the site, sign up with the email you put in `ADMIN_EMAILS`. You are the Owner of your company.
