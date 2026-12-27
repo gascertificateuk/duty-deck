@@ -60,7 +60,8 @@ test('the minimum values follow the gazette where it is easy to misread', () => 
 });
 
 test('a costing row keeps its assessed price, and may have none', () => {
-  const [a, b] = cleanRows([{ code: '0808.10.90', aval: 0.7 }, { code: '0808.10.90' }]);
+  const [a, b] = cleanRows([{ code: '0808.10.90', aval: 0.7, arate: 121.5 }, { code: '0808.10.90' }]);
   assert.equal(a.aval, 0.7);
+  assert.equal(a.arate, 121.5);
   assert.equal(b.aval, null);
 });

@@ -73,7 +73,7 @@ node scripts/build-assessed.js <folder>
 
 It checks every file against the statement's own grand total. The March, April and May 2026 bond files and the April and May 2026 commercial files have the assessed and invoice columns under each other's heading; the script puts them right.
 
-In the costing sheet, "Assessed price" is optional. When it is higher than the invoice price, duty is counted on it: price x qty x rate x 1.01 insurance x 1.01 landing. This matches what customs assessed for goods with one minimum value, such as apples and oranges.
+In the costing sheet, assessment value = quantity x assessed price x assessment rate, and duty is counted on exactly that. The assessment rate is separate from the exchange rate for the goods. With no assessed price, CIF x exchange rate is used. Note that NBR's published assessed values are about 2% above the SRO minimum for goods with one minimum value (1% insurance and 1% landing charge, it seems); the sheet adds neither, by the owner's decision.
 
 ## Costing sheet
 
