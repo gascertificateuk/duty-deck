@@ -73,6 +73,26 @@ function loadHs() {
   hsP = hsP || new Promise((res, rej) => { const el = document.createElement('script'); el.src = 'js/hs6.js'; el.onload = res; el.onerror = () => { hsP = null; rej(new Error('load')); }; document.head.appendChild(el); });
   return hsP;
 }
+/* customs values: NBR's monthly assessed averages and the SRO minimum values. The
+   app works without them, so a failed load only hides these figures. */
+let valP = null;
+function loadValues() {
+  const get = src => new Promise((res, rej) => { const el = document.createElement('script'); el.src = src; el.onload = res; el.onerror = () => rej(new Error('load')); document.head.appendChild(el); });
+  valP = valP || Promise.all([get('js/assessed.js'), get('js/min-values.js')]).catch(e => { valP = null; throw e; });
+  return valP;
+}
+const assessedOf = code => (window.DD_ASSESSED && window.DD_ASSESSED.codes[code]) || null;
+/* SRO lines for a code; "-code" in a line is an exception to its heading */
+function minValues(code) {
+  const d = String(code || '').replace(/\./g, '');
+  if (d.length < 8) return [];
+  const hit = x => d.startsWith(x.replace(/[-.]/g, ''));
+  return (window.DD_MIN_VALUES || []).filter(([scope]) => {
+    const c = scope.split(' ');
+    return c.some(x => x[0] !== '-' && hit(x)) && !c.some(x => x[0] === '-' && hit(x));
+  }).map(([, unit, goods, usd]) => ({ unit, goods, usd }));
+}
+const unitKey = u => { const k = String(u || '').toLowerCase().replace('²', '2').trim(); return { u: 'pc', pcs: 'pc', nos: 'pc', l: 'litre', ltr: 'litre', ton: 'mt' }[k] || k; };
 function baseLine(code) {
   const l = TAR.map.get(code);
   if (l) return l;
@@ -138,6 +158,7 @@ function rowErrors(row) {
   if (!(row.rate > 0)) e.push('rate');
   if (!line(row.code)) e.push('code'); else if (!rated(row.code)) e.push('rates');
   ['freight', 'ins', 'lc', 'cnf', 'transport', 'other'].forEach(k => { if (!(row[k] >= 0)) e.push(k); });
+  if (row.aval < 0) e.push('aval');
   return e;
 }
 function calcRow(row, code) {
@@ -146,11 +167,13 @@ function calcRow(row, code) {
   const v = row.qty * row.price;
   const cif = row.term === 'FOB' ? v + row.freight + row.ins : row.term === 'CFR' ? v + row.ins : v;
   const cifB = r2(cif * row.rate);
-  const av = r2(cifB * 1.01);
+  // customs may assess a higher price than the invoice; like the SRO minimum values it is CFR, so 1% insurance is added
+  const upB = row.aval > 0 ? r2(row.qty * row.aval * 1.01 * row.rate) : 0;
+  const av = r2(Math.max(cifB, upB) * 1.01);
   const d = duty(av, ln.r);
   const charges = r2(row.lc + row.cnf + row.transport + row.other);
   const landed = r2(cifB + d.tot + charges);
-  return Object.assign({ cif: r2(cif), cifB, av, charges, landed, pp: r2(landed / row.qty) }, d);
+  return Object.assign({ cif: r2(cif), cifB, uplifted: upB > cifB, av, charges, landed, pp: r2(landed / row.qty) }, d);
 }
 function totals() {
   const o = { cifB: 0, tot: 0, charges: 0, landed: 0, bad: 0 };
@@ -275,6 +298,7 @@ function openSources(code) {
       ${ln ? `<div class="row" style="margin-top:4px"><button class="btn pri sm" data-a="useCode" data-code="${esc(code)}">${I('calc')} ${t('useInCosting')}</button><button class="btn sec sm" data-a="setRates" data-code="${esc(code)}">${t(hasRates(ln.r) ? 'editRates' : 'setRates')}</button></div>` : ''}
       <div class="chk2">${t('whatCheck')}: ${t('srcTariffChk')}</div>
       <a href="${D.SRC.tariff}" target="_blank" rel="noopener">${t('openNbr')} ${I('ext').replace('<svg', '<svg width="14" height="14"')}</a></div>
+    ${valueBox(code)}
     ${(TAR.bySub.get(code) || []).length ? `<div class="src"><div class="k">${t('pickLine')}</div>${nearChips(TAR.bySub.get(code).map(l => l.code))}</div>` : ''}
     ${inf ? `<div class="src"><div class="k">${t('srcNotes')}</div><div>${esc(L(inf.note))}</div>
       <div class="chk2">${t('whatCheck')}: ${esc(L(inf.check))}</div>
@@ -296,6 +320,38 @@ function statusBadge(ln) {
   return a + (ln.own ? ` <span class="badge or">${t('yourRates')}</span>` : '');
 }
 const nearChips = codes => `<div class="chips">${codes.map(c => { const l = line(c); return `<button class="chip code" data-a="sources" data-code="${esc(c)}" title="${esc(l ? L(l.d) : '')}">${esc(c)}</button>`; }).join('')}</div>`;
+/* ---------- customs values ---------- */
+const perKg = v => `৳${v >= 100 ? nf0.format(v) : bdt(v)}`;
+const monthName = m => { const [y, mo] = m.split('-').map(Number); return new Date(y, mo - 1, 1).toLocaleDateString(bn() ? 'bn-BD' : 'en-GB', { month: 'short', year: 'numeric' }); };
+const minText = m => (typeof m.usd === 'number' ? `$${m.usd.toFixed(2)}/${m.unit}` : m.usd);
+function minRange(code) {
+  const mv = minValues(code); if (!mv.length) return '';
+  const n = mv.filter(m => typeof m.usd === 'number'), units = new Set(n.map(m => m.unit));
+  if (units.size !== 1) return `${mv.length} ${t('minLines')}`;
+  const v = n.map(m => m.usd), lo = Math.min(...v), hi = Math.max(...v);
+  return `$${lo.toFixed(2)}${hi > lo ? '–' + hi.toFixed(2) : ''}/${n[0].unit}`;
+}
+/* one or two short rows for cards and lists */
+function valueRows(code) {
+  const a = assessedOf(code), x = a && (a.c || a.b), min = minRange(code);
+  if (!x && !min) return '';
+  return `<div class="cval small">${x ? `<div><span>${t(a.c ? 'assessedAvg' : 'assessedAvgBond')}</span><b class="num">${perKg(x[0])}/kg</b></div>` : ''}${min ? `<div><span>${t('minValue')}</span><b class="num">${esc(min)}</b></div>` : ''}</div>`;
+}
+function valueBox(code) {
+  if (!window.DD_ASSESSED || code.length < 10) return '';
+  const a = assessedOf(code), mv = minValues(code);
+  const one = (x, label) => (x ? `<div class="cvb"><div class="small muted">${t(label)}</div>
+      <div><b class="num cvn">${perKg(x[0])}</b> <span class="small muted">/kg · ≈ ${usd(x[0] / S.settings.rate)}</span></div>
+      <div class="small">${t('monthRange')}: <span class="num">${perKg(x[1])} – ${perKg(x[2])}</span> · ${t('latest')} (${monthName(x[4])}): <span class="num">${perKg(x[3])}</span></div>
+      ${x[6] > 2 ? `<div class="small">${t('overInvoice').replace('{n}', x[6])}</div>` : ''}</div>` : '');
+  const m = window.DD_ASSESSED.months.c;
+  return `<div class="src"><div class="k">${t('customsValue')}</div>
+    ${a ? one(a.c, 'assessedCom') + one(a.b, 'assessedBond') : `<div class="muted">${t('noAssessed')}</div>`}
+    <div class="cvb"><div class="small muted">${t('minValueSro')}</div>${mv.length ? `<table class="dtab"><tbody>${mv.map(v => `<tr><td>${esc(v.goods)}</td><td class="n${typeof v.usd === 'number' ? '' : ' rule'}">${esc(minText(v))}</td></tr>`).join('')}</tbody></table>` : `<div class="small">${t('noMin')}</div>`}</div>
+    <div class="chk2">${t('whatCheck')}: ${t('valueChk')}</div>
+    <div class="small muted">${t('valueSrc')} ${monthName(m[0])} – ${monthName(m[m.length - 1])} (${m.length} ${t('monthsN')})</div>
+    <div class="row small" style="gap:14px"><a href="${D.SRC.statements}" target="_blank" rel="noopener">${t('openStatements')}</a><a href="${D.SRC.minValue}" target="_blank" rel="noopener">${t('openMinSro')}</a></div></div>`;
+}
 function closeDrawer() { $('#drawer').classList.remove('on'); $('#dscrim').classList.remove('on'); }
 const rateChips = (r, old) => ['CD', 'SD', 'RD', 'VAT', 'AIT', 'AT'].map((k, i) => `<span class="rate">${k} ${old && old[i] !== null && r[i] !== null && old[i] !== r[i] ? `<s>${old[i]}%</s> ` : ''}<b>${r[i] === null ? '—' : r[i] + '%'}</b></span>`).join('');
 
@@ -417,6 +473,7 @@ function resultCard(c, i) {
     ${code.length === 7 ? `<div class="disc">${I('info')}<div>${near.length ? `${t('pickLine')}<div style="margin-top:8px">${nearChips(near)}</div>` : t('lastTwo') + ` <a href="${D.SRC.tariff}" target="_blank" rel="noopener">${t('openNbr')}</a>`}</div></div>` : ''}
     ${full ? `${(() => { const sp = shipmentParts(100, code, 100, 0); const dp = sp.parts.filter(p => p.k !== 'goods'); const tot = dp.reduce((a, b) => a + b.v, 0) || 1; return `<div><div class="row small" style="justify-content:space-between;margin-bottom:6px"><span>${t('dutyMix')}</span><span class="muted">${t('per100')}</span></div>${stackBar(dp, tot)}</div>`; })()}${dutyTable(ln.r)}`
     : `${ln && ln.r.some(v => v !== null) ? dutyTable(ln.r) : ''}<div class="needr"><span class="small">${t('ratesMissing')}</span><button class="btn sec sm" data-a="setRates" data-code="${esc(code)}">${t('setRates')}</button></div>`}
+    ${valueRows(code)}
     ${inf && L(inf.why) ? `<div class="why"><b>${t('whyFits')}</b><br>${esc(L(inf.why))}</div>` : ''}
     <div class="acts">
       ${ln ? `<button class="btn pri sm" data-a="useCode" data-code="${esc(code)}">${I('calc')} ${t('useInCosting')}</button>` : ''}
@@ -856,7 +913,7 @@ V.costing = () => {
   <div class="cost">
     <div class="sheet" id="sheet"><table>
       <thead><tr><th class="stick">${t('product')}</th><th>${t('hsCode')}</th><th>${t('qty')}</th><th>${t('unit')}</th><th>${t('unitPrice')}</th><th>${t('term')}</th><th>${t('freight')}</th><th>${t('insurance')}</th><th>${t('exRate')}</th>
-      <th class="n">${t('av')}</th><th class="n">CD</th><th class="n">SD</th><th class="n">RD</th><th class="n">VAT</th><th class="n">AIT</th><th class="n">AT</th><th class="n">${t('totalTax')}</th>
+      <th title="${t('avalTip')}">${t('aval')}</th><th class="n">${t('av')}</th><th class="n">CD</th><th class="n">SD</th><th class="n">RD</th><th class="n">VAT</th><th class="n">AIT</th><th class="n">AT</th><th class="n">${t('totalTax')}</th>
       <th>${t('lcCharge')}</th><th>${t('cnfCharge')}</th><th>${t('transport')}</th><th>${t('otherCost')}</th><th class="n">${t('landedCost')}</th><th class="n">${t('perPiece')}</th><th>${t('actions')}</th></tr></thead>
       <tbody>${S.rows.map((r, i) => costRow(r, i)).join('')}</tbody>
     </table></div>
@@ -888,6 +945,7 @@ function costRow(r, i) {
     <td>${num('freight', 'w2', '0.01', r.term !== 'FOB')}</td>
     <td>${num('ins', 'w2', '0.01', r.term === 'CIF')}</td>
     <td>${num('rate', 'w2')}</td>
+    <td>${num('aval', 'w2').replace('value="NaN"', 'value=""').replace('<input ', `<input placeholder="${t('avalPh')}" title="${t('avalTip')}" `)}</td>
     ${cell('av')}${cell('CD')}${cell('SD')}${cell('RD')}${cell('VAT')}${cell('AIT')}${cell('AT')}${cell('tot', 'k')}
     <td>${num('lc', 'w2')}</td><td>${num('cnf', 'w2')}</td><td>${num('transport', 'w2')}</td><td>${num('other', 'w2')}</td>
     ${cell('landed', 'k')}${cell('pp', 'k')}
@@ -917,6 +975,21 @@ function updateRowDom(id, flash = true) {
   if (tots) tots.innerHTML = totCards(tt);
   updateSide();
 }
+/* customs value of the selected row, with the SRO minimums that fit its unit */
+function rowValue(r, c) {
+  const mv = minValues(r.code), a = assessedOf(r.code), x = a && (a.c || a.b);
+  if (!mv.length && !x && !c.uplifted) return '';
+  const fits = m => typeof m.usd === 'number' && unitKey(m.unit) === unitKey(r.unit) && !/per litre of capacity/.test(m.goods);
+  const price = c.cif / 1.01 / r.qty, usable = mv.filter(fits), used = Math.max(price, r.aval || 0);
+  const low = usable.length && usable.every(m => used < m.usd * 0.995);
+  return `<div class="rval"><b>${t('customsValue')}</b>
+    ${c.uplifted ? `<span class="badge or" style="justify-self:start">${t('dutyOnAssessed')}</span>` : ''}
+    ${x ? `<div class="row small"><span>${t(a.c ? 'assessedAvg' : 'assessedAvgBond')}</span><b class="num">${perKg(x[0])}/kg</b></div>` : ''}
+    ${mv.slice(0, 8).map(m => `<div class="row small"><span>${esc(m.goods)}</span>${fits(m) ? `<button class="btn sec sm num" data-a="useMin" data-r="${r.id}" data-v="${m.usd}">${t('useVal')} ${esc(minText(m))}</button>` : `<b class="num${typeof m.usd === 'number' ? '' : ' rule'}">${esc(minText(m))}</b>`}</div>`).join('')}
+    ${mv.length > 8 ? `<button class="linkb" data-a="sources" data-code="${esc(r.code)}">+${mv.length - 8} ${t('minLines')}</button>` : ''}
+    ${low ? `<div class="disc">${I('alert')}<span>${t('belowMin')}</span></div>` : ''}
+  </div>`;
+}
 function updateSide() {
   const box = $('#sidep'); if (!box) return;
   const r = S.rows.find(x => x.id === S.sel) || S.rows[0];
@@ -928,6 +1001,7 @@ function updateSide() {
   box.innerHTML = `<section class="card pad" style="display:grid;gap:14px">
     <div><div class="small muted">${t('selectedRow')}</div><h3 style="margin-top:2px">${esc(r.name || '—')}</h3></div>
     ${cur && cur.c ? (() => { const c = cur.c; const parts = PART_KEYS.map(k => ({ k, c: PART_COL[k], v: k === 'goods' ? c.cifB : k === 'charges' ? c.charges : c[k] })); return `<div class="mix"><div class="mixtop"><b class="num">${tk(c.pp)}</b><span class="small muted">${t('perPiece')}</span></div>${stackBar(parts, c.landed)}${partList(parts, c.landed)}</div>`; })() : ''}
+    ${ok ? rowValue(r, cur.c) : ''}
     ${ok ? `<div class="vs">${opts.map(o => { if (!o.c) return `<div class="opt"><b class="code">${o.code}</b><div class="small muted">${esc(L(line(o.code).d))}</div><button class="btn sec sm" data-a="setRates" data-code="${o.code}">${t('setRates')}</button></div>`; const diff = o.c.landed - cur.c.landed; return `<div class="opt ${o.code === r.code ? 'cur' : ''}">
       <div class="row"><b class="code">${o.code}</b>${o.code === r.code ? `<span class="badge or">${t('current')}</span>` : `<span class="small" style="font-weight:700;color:${diff < 0 ? 'var(--ok)' : 'var(--bad)'}">${diff < 0 ? t('saves') + ' ' + tk(-diff) : '+' + tk(diff)}</span>`}</div>
       <div class="small muted">${esc(L(line(o.code).d))}</div>
@@ -1103,7 +1177,7 @@ V.database = () => {
 function dbTable(list) {
   if (!list.length) return `<section class="card empty">${I('db')}<h3>${t('noLinesH')}</h3><p>${t('noLinesP')}</p><button class="btn sec" data-a="dbReset">${t('clearFilters')}</button></section>`;
   return `<div class="tw"><table class="stack"><thead><tr><th>${t('hsCode')}</th><th>${t('description')}</th><th>${t('rates')}</th><th class="n">${t('tti')}</th><th></th></tr></thead><tbody>
-    ${list.map(l => `<tr><td><b class="code">${l.code}</b><div class="small muted">${l.src === 'tariff' ? `${t('unit')}: ${esc(l.u)}` : t('sixDigit')}</div></td><td style="min-width:220px">${esc(L(l.d))}${l.ch ? `<div style="margin-top:4px"><span class="badge ok">${t('budgetChanged')}</span></div>` : ''}</td><td>${l.r.some(v => v !== null) ? `<div class="rates">${rateChips(l.r, l.ch && l.ch.old)}</div>${l.own ? `<span class="badge or" style="margin-top:4px">${t('yourRates')}</span>` : ''}` : `<button class="btn ghost sm" data-a="setRates" data-code="${l.code}">${t('setRates')}</button>`}</td><td class="n"><b class="num">${hasRates(l.r) ? pct(tti(l.r).toFixed(2) * 1) : '—'}</b>${l.ch && hasRates(l.ch.old) ? `<div class="small muted"><s>${pct(tti(l.ch.old).toFixed(2) * 1)}</s></div>` : ''}</td>
+    ${list.map(l => `<tr><td><b class="code">${l.code}</b><div class="small muted">${l.src === 'tariff' ? `${t('unit')}: ${esc(l.u)}` : t('sixDigit')}</div></td><td style="min-width:220px">${esc(L(l.d))}${l.ch ? `<div style="margin-top:4px"><span class="badge ok">${t('budgetChanged')}</span></div>` : ''}${valueRows(l.code)}</td><td>${l.r.some(v => v !== null) ? `<div class="rates">${rateChips(l.r, l.ch && l.ch.old)}</div>${l.own ? `<span class="badge or" style="margin-top:4px">${t('yourRates')}</span>` : ''}` : `<button class="btn ghost sm" data-a="setRates" data-code="${l.code}">${t('setRates')}</button>`}</td><td class="n"><b class="num">${hasRates(l.r) ? pct(tti(l.r).toFixed(2) * 1) : '—'}</b>${l.ch && hasRates(l.ch.old) ? `<div class="small muted"><s>${pct(tti(l.ch.old).toFixed(2) * 1)}</s></div>` : ''}</td>
       <td><div class="row" style="flex-wrap:nowrap;gap:4px;justify-content:flex-end"><button class="btn ghost sm" data-a="sources" data-code="${l.code}">${t('sources')}</button><button class="btn sec sm" data-a="useCode" data-code="${l.code}">${t('useInCosting')}</button></div></td></tr>`).join('')}
   </tbody></table></div>`;
 }
@@ -1218,11 +1292,11 @@ function handleImage(file, cb, opts = {}) {
 }
 function newRow(code, extra = {}) {
   const ln = line(code); const s = S.settings;
-  return Object.assign({ id: 'r' + Date.now().toString(36) + Math.floor(Math.random() * 1e3), name: ln && ln.src === 'tariff' ? ln.d[0] : '', img: 'box', code, cands: [code], qty: 1000, unit: (ln && ln.u) || 'pcs', price: 1, term: 'CFR', freight: 0, ins: r2(1000 * 1 * s.insPct / 100), rate: s.rate, lc: r2(1000 * s.rate * s.lcPct / 100), cnf: s.cnf, transport: s.transport, other: 0 }, extra);
+  return Object.assign({ id: 'r' + Date.now().toString(36) + Math.floor(Math.random() * 1e3), name: ln && ln.src === 'tariff' ? ln.d[0] : '', img: 'box', code, cands: [code], qty: 1000, unit: (ln && ln.u) || 'pcs', price: 1, term: 'CFR', freight: 0, ins: r2(1000 * 1 * s.insPct / 100), rate: s.rate, lc: r2(1000 * s.rate * s.lcPct / 100), cnf: s.cnf, transport: s.transport, other: 0, aval: NaN }, extra);
 }
 
 /* ---------- sheets (costing) ---------- */
-const NUMK = ['qty', 'price', 'freight', 'ins', 'rate', 'lc', 'cnf', 'transport', 'other'];
+const NUMK = ['qty', 'price', 'freight', 'ins', 'rate', 'lc', 'cnf', 'transport', 'other', 'aval'];
 const normRows = rows => (rows || []).map(r => { const o = Object.assign({}, r); NUMK.forEach(k => { o[k] = o[k] === null || o[k] === undefined || o[k] === '' ? NaN : Number(o[k]); }); o.cands = Array.isArray(o.cands) ? o.cands : [o.code]; return o; });
 const sheetKey = () => JSON.stringify(S.rows) + '|' + S.sheet.name;
 const defaultSheetName = () => t('sheetWord') + ' ' + new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -1300,7 +1374,7 @@ async function setSession(d) {
   S.features = d.features || {};
   S.tariffInfo = d.tariff;
   S.team = []; S.teamLoaded = false; S.sheets = null; S.recent = null; S.dash = null; S.invList = null;
-  await Promise.all([loadTariff(true), loadHs().catch(() => toast(t('hsLoadFail'), { bad: true })), loadOwn()]);
+  await Promise.all([loadTariff(true), loadHs().catch(() => toast(t('hsLoadFail'), { bad: true })), loadOwn(), loadValues().catch(() => {})]);
   API.get('/saved').then(x => { S.saved = x.saved; if (S.booted) render(); }).catch(() => {});
   let last = LS.get('sheet', null);
   if (!last) { try { const l = await API.get('/costings', { quiet: true }); last = l.costings.length ? l.costings[0].id : null; } catch (e) { last = null; } }
@@ -1368,6 +1442,7 @@ const A = {
   async copyLink() { const i = $('#invLink'); try { await navigator.clipboard.writeText(i.value); toast(t('copied')); } catch (e) { i.select(); toast(t('copyFail'), { bad: true }); } },
   closeDrawer() { closeDrawer(); },
   sources(el) { openSources(el.dataset.code); },
+  useMin(el) { const r = S.rows.find(x => x.id === el.dataset.r); if (!r) return; r.aval = Number(el.dataset.v); const inp = $(`tr[data-row="${r.id}"] input[data-k="aval"]`); if (inp) inp.value = r.aval; updateRowDom(r.id); persist(); },
   pick(el, e) { if (e.target.closest('[data-a="clearImg"]')) return; $('#fimg').click(); },
   clearImg(el, e) { e.stopPropagation(); Object.assign(S.finder, { img: '', imgName: '', thumb: '' }); render(); },
   sample(el) { const s = D.samples.find(x => x.key === el.dataset.v); Object.assign(S.finder, { desc: L(s.desc), mat: L(s.mat), use: L(s.use), err: '' }); render(); runFind(); },

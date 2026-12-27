@@ -58,6 +58,23 @@ Each import is kept as a version. Lines whose rates changed remember the old rat
 DATABASE_URL=... node scripts/import-tariff.js tariff.csv "NBR Customs Tariff 2026-27" --fy 2026-27 --official
 ```
 
+## Customs assessment values
+
+Shown next to the HS code in the finder, HS database, sources drawer and costing sheet.
+
+- `js/assessed.js`: average value per kg that customs assessed, for each 8-digit code, from the [NBR monthly import statements](https://nbr.gov.bd/publications/customs/eng) (commercial IM-4 and bond IM-7). NBR gives totals per code, so these are averages over all brands, sizes and origins, not a price list. Codes with under 10 kg in a month are left out for that month. NBR publishes imports only, not exports.
+- `js/min-values.js`: minimum values in USD from SRO 189-Ain/2026/44/Customs (8 June 2026), as amended by SRO 242/2026. Typed from the gazette; edit it by hand when a new SRO comes.
+
+To add a new month, put all the statement PDFs in one folder (needs `pdftotext`) and run:
+
+```
+node scripts/build-assessed.js <folder>
+```
+
+It checks every file against the statement's own grand total. The March, April and May 2026 bond files and the April and May 2026 commercial files have the assessed and invoice columns under each other's heading; the script puts them right.
+
+In the costing sheet, "Assessed price" is optional. When it is higher than the invoice price, duty is counted on it: price x qty x rate x 1.01 insurance x 1.01 landing. This matches what customs assessed for goods with one minimum value, such as apples and oranges.
+
 ## Roles
 
 - **Owner:** everything, plus company settings, team invites and role changes.

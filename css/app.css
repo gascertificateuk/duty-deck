@@ -645,3 +645,15 @@ img{height:auto}
 button.li{width:100%;text-align:left}
 .rc .chip.code{font-size:13px}
 .drawer h3.code{font-size:24px;letter-spacing:0}
+
+/* customs assessed and minimum values */
+.cval{display:grid;gap:2px;margin-top:6px}
+.cval>div{display:flex;gap:10px;justify-content:space-between;align-items:baseline}
+td .cval>div{justify-content:flex-start}
+.cval span{color:var(--muted)}
+.cvb{display:grid;gap:4px;padding-top:10px;border-top:1px solid var(--line)}
+.cvb .cvn{font-size:20px}
+.cvb .dtab td{white-space:normal}.cvb .dtab td.n{white-space:nowrap}.cvb .dtab td.n.rule{white-space:normal;max-width:150px}
+.rval{display:grid;gap:8px;padding-top:12px;border-top:1px solid var(--line)}
+.rval .row{justify-content:space-between;flex-wrap:nowrap;gap:12px}
+.rval .btn,.rval b.num{flex:none}.rval b.num.rule{flex:0 1 50%;text-align:right}
