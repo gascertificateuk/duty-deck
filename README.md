@@ -75,6 +75,10 @@ It checks every file against the statement's own grand total. The March, April a
 
 In the costing sheet, "Assessed price" is optional. When it is higher than the invoice price, duty is counted on it: price x qty x rate x 1.01 insurance x 1.01 landing. This matches what customs assessed for goods with one minimum value, such as apples and oranges.
 
+## Costing sheet
+
+LC, C&F, transport and other costs are entered once per sheet, below the products (`costings.costs`). For the cost per piece they are split across the products by goods value. Sheets saved before this had the charges on every product row; when opened, those are added up into the shared section, so the total stays the same. An invoice keeps the shares it was made with.
+
 ## Roles
 
 - **Owner:** everything, plus company settings, team invites and role changes.

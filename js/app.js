@@ -161,7 +161,9 @@ function rowErrors(row) {
   if (row.aval < 0) e.push('aval');
   return e;
 }
-function calcRow(row, code) {
+/* A sheet row carries no charges of its own: pass its share of the import costs.
+   An invoice keeps the share it was made with, on its rows. */
+function calcRow(row, code, share) {
   const ln = rated(code || row.code);
   if (!ln || rowErrors(row).some(x => x !== 'rates' && x !== 'code')) return null;
   const v = row.qty * row.price;
@@ -171,13 +173,33 @@ function calcRow(row, code) {
   const upB = row.aval > 0 ? r2(row.qty * row.aval * 1.01 * row.rate) : 0;
   const av = r2(Math.max(cifB, upB) * 1.01);
   const d = duty(av, ln.r);
-  const charges = r2(row.lc + row.cnf + row.transport + row.other);
+  const charges = share === undefined ? r2(row.lc + row.cnf + row.transport + row.other) : share;
   const landed = r2(cifB + d.tot + charges);
   return Object.assign({ cif: r2(cif), cifB, uplifted: upB > cifB, av, charges, landed, pp: r2(landed / row.qty) }, d);
 }
+/* ---------- costs of the whole import ----------
+   LC, C&F, transport and other costs are paid once per import, so they sit on the
+   sheet. For the cost per piece each product takes a share by its goods value. */
+const COST_KEYS = ['lc', 'cnf', 'transport', 'other'];
+const defaultCosts = () => ({ lc: 0, cnf: S.settings.cnf || 0, transport: S.settings.transport || 0, other: 0, items: [] });
+const sheetCosts = () => S.sheet.costs || defaultCosts();
+const costSum = c => r2(COST_KEYS.map(k => c[k]).concat(c.items.map(x => x.amt)).reduce((a, v) => a + (v > 0 ? v : 0), 0));
+function costShares() {
+  const total = costSum(sheetCosts()), m = new Map();
+  const ok = S.rows.map(r => ({ id: r.id, c: calcRow(r, undefined, 0) })).filter(x => x.c);
+  const goods = ok.reduce((a, x) => a + x.c.cifB, 0);
+  let left = total;
+  ok.forEach((x, i) => { const v = i === ok.length - 1 ? r2(left) : r2(total * x.c.cifB / goods); left -= v; m.set(x.id, v); });
+  return m;
+}
+const calcSheetRow = (r, code, shares = costShares()) => calcRow(r, code, shares.get(r.id) || 0);
+/* sheet rows for an invoice, each with its share */
+const rowsWithShares = () => { const sh = costShares(); return normRows(clone(S.rows)).map(r => Object.assign(r, { lc: 0, cnf: 0, transport: 0, other: sh.get(r.id) || 0 })); };
 function totals() {
-  const o = { cifB: 0, tot: 0, charges: 0, landed: 0, bad: 0 };
-  S.rows.forEach(r => { const c = calcRow(r); if (!c) { o.bad++; return; } o.cifB += c.cifB; o.tot += c.tot; o.charges += c.charges; o.landed += c.landed; });
+  const o = { cifB: 0, av: 0, tot: 0, charges: costSum(sheetCosts()), landed: 0, bad: 0 };
+  if (!S.rows.length) o.charges = 0;
+  S.rows.forEach(r => { const c = calcRow(r, undefined, 0); if (!c) { o.bad++; return; } o.cifB += c.cifB; o.av += c.av; o.tot += c.tot; });
+  o.landed = o.cifB + o.tot + o.charges;
   Object.keys(o).forEach(k => { if (k !== 'bad') o[k] = r2(o[k]); });
   return o;
 }
@@ -758,7 +780,8 @@ V.dashboard = () => {
 function dashCharts() {
   const tt = totals();
   const comp = { goods: 0, CD: 0, RD: 0, SD: 0, VAT: 0, AIT: 0, AT: 0, charges: 0 };
-  S.rows.forEach(r => { const c = calcRow(r); if (!c) return; comp.goods += c.cifB; ['CD', 'RD', 'SD', 'VAT', 'AIT', 'AT'].forEach(k => { comp[k] += c[k]; }); comp.charges += c.charges; });
+  comp.charges = tt.charges;
+  S.rows.forEach(r => { const c = calcRow(r, undefined, 0); if (!c) return; comp.goods += c.cifB; ['CD', 'RD', 'SD', 'VAT', 'AIT', 'AT'].forEach(k => { comp[k] += c[k]; }); });
   const parts = PART_KEYS.map(k => ({ k, c: PART_COL[k], v: r2(comp[k]) }));
   const avgTti = tt.cifB ? tt.tot / (tt.cifB * 1.01) * 100 : 0;
   const now = new Date();
@@ -911,17 +934,43 @@ V.costing = () => {
     <span>${t('landing1')}</span>
   </div>
   <div class="cost">
-    <div class="sheet" id="sheet"><table>
+    <div class="cost-main"><div class="sheet" id="sheet"><table>
       <thead><tr><th class="stick">${t('product')}</th><th>${t('hsCode')}</th><th>${t('qty')}</th><th>${t('unit')}</th><th>${t('unitPrice')}</th><th>${t('term')}</th><th>${t('freight')}</th><th>${t('insurance')}</th><th>${t('exRate')}</th>
       <th title="${t('avalTip')}">${t('aval')}</th><th class="n">${t('av')}</th><th class="n">CD</th><th class="n">SD</th><th class="n">RD</th><th class="n">VAT</th><th class="n">AIT</th><th class="n">AT</th><th class="n">${t('totalTax')}</th>
-      <th>${t('lcCharge')}</th><th>${t('cnfCharge')}</th><th>${t('transport')}</th><th>${t('otherCost')}</th><th class="n">${t('landedCost')}</th><th class="n">${t('perPiece')}</th><th>${t('actions')}</th></tr></thead>
+      <th class="n" title="${t('shareTip')}">${t('costShare')}</th><th class="n">${t('landedCost')}</th><th class="n">${t('perPiece')}</th><th>${t('actions')}</th></tr></thead>
       <tbody>${S.rows.map((r, i) => costRow(r, i)).join('')}</tbody>
     </table></div>
+    <section class="card pad impc" id="impc">${importCosts()}</section></div>
     <aside class="side-p" id="sidep"></aside>
   </div>` : `<section class="card empty">${I('calc')}<h3>${t('noRowsH')}</h3><p>${t('noRowsP')}</p><div class="row" style="justify-content:center"><button class="btn pri" data-a="addRow">${I('plus')} ${t('addRow')}</button><a class="btn sec" href="#finder">${t('nav_finder')}</a></div></section>`}`;
 };
+/* one place for what is paid once per import */
+function importCosts() {
+  const c = sheetCosts();
+  const inp = (attr, v, label) => `<input type="number" min="0" step="0.01" ${attr} value="${v === null || v === undefined || Number.isNaN(v) ? '' : v}" class="${v < 0 ? 'err' : ''}" placeholder="0" aria-label="${esc(label)}">`;
+  const f = (k, label) => `<label class="f">${t(label)}${inp(`data-cost="${k}"`, c[k], t(label))}</label>`;
+  return `<div class="row impc-h"><div><h3>${t('importCosts')}</h3><p class="small muted">${t('importCostsP')}</p></div><div class="impc-t"><span class="small muted">${t('charges')}</span><b class="num" id="impcSum">${tk(costSum(c))}</b></div></div>
+    <div class="impc-g">${f('lc', 'lcCharge')}${f('cnf', 'cnfCharge')}${f('transport', 'transport')}${f('other', 'otherCost')}</div>
+    ${c.items.map((x, i) => `<div class="impc-x"><input data-costname="${i}" value="${esc(x.name)}" maxlength="80" placeholder="${t('costNamePh')}" aria-label="${t('costName')}">${inp(`data-costamt="${i}"`, x.amt, x.name || t('costName'))}<button class="btn ghost icon" data-a="costDel" data-i="${i}" aria-label="${t('delete')} ${esc(x.name)}">${I('trash')}</button></div>`).join('')}
+    <div class="row">${c.items.length < 20 ? `<button class="btn sec sm" data-a="costAdd">${I('plus')} ${t('addCost')}</button>` : ''}${S.settings.lcPct > 0 ? `<button class="btn ghost sm" data-a="lcAuto">${t('lcAuto').replace('{p}', S.settings.lcPct)}</button>` : ''}</div>`;
+}
+function setCosts(fn) { const c = clone(sheetCosts()); fn(c); S.sheet.costs = c; }
+function paintTotals() {
+  const sh = costShares();
+  S.rows.forEach(r => {
+    const c = calcSheetRow(r, undefined, sh);
+    $$(`tr[data-row="${r.id}"] td[data-c]`).forEach(td => {
+      const v = c ? bdt(c[td.dataset.c]) : '—';
+      if (td.textContent !== v) { td.textContent = v; td.classList.remove('flash'); void td.offsetWidth; td.classList.add('flash'); }
+    });
+  });
+  const tots = $('#tots'); if (tots) tots.innerHTML = totCards(totals());
+  const sum = $('#impcSum'); if (sum) sum.textContent = tk(costSum(sheetCosts()));
+  updateSide();
+}
 const totCards = tt => `
-  <div class="card tot"><div class="small muted">${t('goodsValue')}</div><div class="v" data-t="cifB">${tk(tt.cifB)}</div></div>
+  <div class="card tot"><div class="small muted">${t('goodsValue')}</div><div class="v" data-t="cifB">${tk(tt.cifB)}</div><div class="small muted">${t('goodsHint')}</div></div>
+  <div class="card tot"><div class="small muted">${t('assessTotal')}</div><div class="v" data-t="av">${tk(tt.av)}</div><div class="small muted">${t('assessHint')}</div></div>
   <div class="card tot"><div class="small muted">${t('dutiesTaxes')}</div><div class="v" data-t="tot">${tk(tt.tot)}</div></div>
   <div class="card tot"><div class="small muted">${t('charges')}</div><div class="v" data-t="charges">${tk(tt.charges)}</div></div>
   <div class="card tot hl"><div class="small muted">${t('totalLanded')}</div><div class="v" data-t="landed">${tk(tt.landed)}</div>${tt.bad ? `<div class="small" style="color:#ffb4a8">${tt.bad} ${t('rowsNeedFix')}</div>` : ''}</div>`;
@@ -932,7 +981,7 @@ function costRow(r, i) {
   const num = (k, cls, step = '0.01', dis = false) => `<input type="number" class="${cls} ${e(k)}" data-r="${r.id}" data-k="${k}" value="${r[k]}" step="${step}" min="0" ${dis ? 'disabled' : ''} aria-label="${t(k === 'ins' ? 'insurance' : k === 'rate' ? 'exRate' : k === 'lc' ? 'lcCharge' : k === 'cnf' ? 'cnfCharge' : k === 'other' ? 'otherCost' : k === 'price' ? 'unitPrice' : k)}">`;
   const codes = Array.from(new Set(r.cands.concat([r.code])));
   const others = allLines().filter(c2 => !codes.includes(c2) && c2.slice(0, 4) === r.code.slice(0, 4)).slice(0, 60);
-  const c = calcRow(r);
+  const c = calcSheetRow(r);
   const cell = (k, cls = '') => `<td class="c ${cls}" data-c="${k}">${c ? bdt(c[k]) : '—'}</td>`;
   return `<tr data-row="${r.id}" class="${S.sel === r.id ? 'sel' : ''}">
     <td class="stick"><div class="row" style="flex-wrap:nowrap;gap:8px"><button class="thumbbtn" data-a="rowImg" data-r="${r.id}" aria-label="${t('rowImage')}">${thumb(r.img)}</button>
@@ -947,8 +996,7 @@ function costRow(r, i) {
     <td>${num('rate', 'w2')}</td>
     <td>${num('aval', 'w2').replace('value="NaN"', 'value=""').replace('<input ', `<input placeholder="${t('avalPh')}" title="${t('avalTip')}" `)}</td>
     ${cell('av')}${cell('CD')}${cell('SD')}${cell('RD')}${cell('VAT')}${cell('AIT')}${cell('AT')}${cell('tot', 'k')}
-    <td>${num('lc', 'w2')}</td><td>${num('cnf', 'w2')}</td><td>${num('transport', 'w2')}</td><td>${num('other', 'w2')}</td>
-    ${cell('landed', 'k')}${cell('pp', 'k')}
+    ${cell('charges')}${cell('landed', 'k')}${cell('pp', 'k')}
     <td><div class="rowacts">
       <button class="btn ghost" data-a="rowUp" data-r="${r.id}" aria-label="${t('moveUp')}" ${i === 0 ? 'disabled' : ''}>${I('up')}</button>
       <button class="btn ghost" data-a="rowDown" data-r="${r.id}" aria-label="${t('moveDown')}" ${i === S.rows.length - 1 ? 'disabled' : ''}>${I('down')}</button>
@@ -956,7 +1004,7 @@ function costRow(r, i) {
       <button class="btn ghost danger" data-a="rowDel" data-r="${r.id}" aria-label="${t('delete')}">${I('trash')}</button></div></td>
   </tr>`;
 }
-function updateRowDom(id, flash = true) {
+function updateRowDom(id) {
   const r = S.rows.find(x => x.id === id); const tr = $(`tr[data-row="${id}"]`);
   if (!r || !tr) return;
   const err = rowErrors(r);
@@ -965,15 +1013,7 @@ function updateRowDom(id, flash = true) {
   if (fr) fr.disabled = r.term !== 'FOB';
   if (ins) ins.disabled = r.term === 'CIF';
   $(`[data-err="${id}"]`).innerHTML = rowErrText(r, err);
-  const c = calcRow(r);
-  $$('td[data-c]', tr).forEach(td => {
-    const v = c ? bdt(c[td.dataset.c]) : '—';
-    if (td.textContent !== v) { td.textContent = v; if (flash) { td.classList.remove('flash'); void td.offsetWidth; td.classList.add('flash'); } }
-  });
-  const tt = totals();
-  const tots = $('#tots');
-  if (tots) tots.innerHTML = totCards(tt);
-  updateSide();
+  paintTotals();
 }
 /* customs value of the selected row, with the SRO minimums that fit its unit */
 function rowValue(r, c) {
@@ -995,7 +1035,8 @@ function updateSide() {
   const r = S.rows.find(x => x.id === S.sel) || S.rows[0];
   if (!r) { box.innerHTML = ''; return; }
   const codes = Array.from(new Set(r.cands.concat([r.code]))).filter(c => c === r.code || line(c));
-  const opts = codes.map(code => ({ code, c: calcRow(r, code) }));
+  const sh = costShares();
+  const opts = codes.map(code => ({ code, c: calcSheetRow(r, code, sh) }));
   const cur = opts.find(o => o.code === r.code);
   const ok = !!(cur && cur.c), noRates = rowErrors(r).join() === 'rates';
   box.innerHTML = `<section class="card pad" style="display:grid;gap:14px">
@@ -1080,7 +1121,7 @@ function miniTpl(k) {
 function buildInv(type) {
   const s = S.settings;
   return {
-    type, tpl: 'classic', no: nextInvNo(type), rows: clone(S.rows), costingId: S.sheet.id,
+    type, tpl: 'classic', no: nextInvNo(type), rows: rowsWithShares(), costingId: S.sheet.id,
     date: todayStr(), valid: todayStr(type === 'PI' ? 15 : 30),
     sName: s.company, sAddr: s.address, sBin: s.bin, sPhone: s.phone, logo: s.logo || '',
     bName: '', bAddr: '', bBin: '',
@@ -1292,13 +1333,19 @@ function handleImage(file, cb, opts = {}) {
 }
 function newRow(code, extra = {}) {
   const ln = line(code); const s = S.settings;
-  return Object.assign({ id: 'r' + Date.now().toString(36) + Math.floor(Math.random() * 1e3), name: ln && ln.src === 'tariff' ? ln.d[0] : '', img: 'box', code, cands: [code], qty: 1000, unit: (ln && ln.u) || 'pcs', price: 1, term: 'CFR', freight: 0, ins: r2(1000 * 1 * s.insPct / 100), rate: s.rate, lc: r2(1000 * s.rate * s.lcPct / 100), cnf: s.cnf, transport: s.transport, other: 0, aval: NaN }, extra);
+  return Object.assign({ id: 'r' + Date.now().toString(36) + Math.floor(Math.random() * 1e3), name: ln && ln.src === 'tariff' ? ln.d[0] : '', img: 'box', code, cands: [code], qty: 1000, unit: (ln && ln.u) || 'pcs', price: 1, term: 'CFR', freight: 0, ins: r2(1000 * 1 * s.insPct / 100), rate: s.rate, lc: 0, cnf: 0, transport: 0, other: 0, aval: NaN }, extra);
 }
 
 /* ---------- sheets (costing) ---------- */
 const NUMK = ['qty', 'price', 'freight', 'ins', 'rate', 'lc', 'cnf', 'transport', 'other', 'aval'];
 const normRows = rows => (rows || []).map(r => { const o = Object.assign({}, r); NUMK.forEach(k => { o[k] = o[k] === null || o[k] === undefined || o[k] === '' ? NaN : Number(o[k]); }); o.cands = Array.isArray(o.cands) ? o.cands : [o.code]; return o; });
-const sheetKey = () => JSON.stringify(S.rows) + '|' + S.sheet.name;
+const sheetKey = () => JSON.stringify(S.rows) + '|' + S.sheet.name + '|' + JSON.stringify(sheetCosts());
+/* sheets saved before the costs moved off the rows: add the rows' charges up, so the total stays the same */
+function liftCosts(rows) {
+  const c = { lc: 0, cnf: 0, transport: 0, other: 0, items: [] };
+  rows.forEach(r => COST_KEYS.forEach(k => { if (r[k] > 0) c[k] = r2(c[k] + r[k]); r[k] = 0; }));
+  return c;
+}
 const defaultSheetName = () => t('sheetWord') + ' ' + new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 let sheetT = null, sheetBusy = false, sheetAgain = false;
 function sheetStatus() {
@@ -1311,7 +1358,8 @@ function sheetStatus() {
 function paintSheetStatus() { const e = $('#sstat'); if (e) e.innerHTML = sheetStatus(); }
 function setSheet(c) {
   S.rows = normRows(c ? c.rows : []);
-  S.sheet = { id: c ? c.id : null, name: c ? c.name : '', savedJson: '', status: 'saved', updatedAt: c ? c.updatedAt : null };
+  const costs = !c ? null : c.costs ? Object.assign({ items: [] }, c.costs) : liftCosts(S.rows);
+  S.sheet = { costs, id: c ? c.id : null, name: c ? c.name : '', savedJson: '', status: 'saved', updatedAt: c ? c.updatedAt : null };
   S.sheet.savedJson = sheetKey();
   S.sel = null;
   LS.set('sheet', S.sheet.id);
@@ -1330,9 +1378,10 @@ async function saveSheet() {
   if (!S.sheet.id && !S.rows.length) return;
   sheetBusy = true; S.sheet.status = 'saving'; paintSheetStatus();
   if (!S.sheet.name.trim()) { S.sheet.name = defaultSheetName(); const n = $('#sheetName'); if (n && document.activeElement !== n) n.value = S.sheet.name; }
+  if (!S.sheet.costs) S.sheet.costs = sheetCosts();
   const key = sheetKey();
   const tt = totals();
-  const body = { name: S.sheet.name.trim(), rows: S.rows, totalLanded: tt.landed, totalDuty: tt.tot };
+  const body = { name: S.sheet.name.trim(), rows: S.rows, costs: sheetCosts(), totalLanded: tt.landed, totalDuty: tt.tot };
   try {
     const r = S.sheet.id ? await API.put('/costings/' + S.sheet.id, body) : await API.post('/costings', body);
     S.sheet.id = r.costing.id; S.sheet.updatedAt = r.costing.updatedAt; S.sheet.savedJson = key;
@@ -1506,6 +1555,9 @@ const A = {
   },
   codePick(el) { const fn = PICK; PICK = null; closeModal(); if (fn) fn(el.dataset.code); },
   rowDup(el) { const i = S.rows.findIndex(r => r.id === el.dataset.r); const c = clone(S.rows[i]); NUMK.forEach(k => { if (c[k] === null) c[k] = NaN; }); c.id = 'r' + Date.now().toString(36) + Math.floor(Math.random() * 1e3); c.name = c.name + ' (copy)'; S.rows.splice(i + 1, 0, c); S.sel = c.id; render(); toast(t('rowDuplicated')); },
+  costAdd() { setCosts(c => c.items.push({ name: '', amt: null })); $('#impc').innerHTML = importCosts(); $$('[data-costname]').pop().focus(); persist(); },
+  costDel(el) { setCosts(c => c.items.splice(+el.dataset.i, 1)); $('#impc').innerHTML = importCosts(); paintTotals(); persist(); },
+  lcAuto() { const v = r2(totals().cifB * S.settings.lcPct / 100); setCosts(c => { c.lc = v; }); $('#impc').innerHTML = importCosts(); paintTotals(); persist(); },
   rowDel(el) {
     const i = S.rows.findIndex(r => r.id === el.dataset.r); const removed = S.rows.splice(i, 1)[0];
     if (S.sel === removed.id) S.sel = null; render();
@@ -1545,7 +1597,7 @@ const A = {
     const make = () => { setInv(buildInv(el.dataset.v)); go('invoice'); toast(el.dataset.v === 'PI' ? t('piReady') : t('ciReady')); };
     if (invDirty()) confirmModal(t('discardInvQ'), t('discardInvP'), t('continue'), make, false); else make();
   },
-  refreshInv() { const keep = S.inv; S.inv = Object.assign({}, keep, { rows: clone(S.rows), costingId: S.sheet.id }); S.inv.rows = normRows(S.inv.rows); render(); toast(t('refilled')); },
+  refreshInv() { const keep = S.inv; S.inv = Object.assign({}, keep, { rows: rowsWithShares(), costingId: S.sheet.id }); render(); toast(t('refilled')); },
   invType(el) { S.inv.type = el.dataset.v; if (!S.invId) S.inv.no = nextInvNo(el.dataset.v); else S.inv.no = (el.dataset.v === 'PI' ? 'PI' : 'INV') + S.inv.no.replace(/^[A-Za-z]+/, ''); render(); },
   tpl(el) { S.inv.tpl = el.dataset.v; $$('.tpl').forEach(b => b.classList.toggle('on', b === el)); refreshA4(); paintInvStatus(); },
   logo() { $('#logoIn').click(); },
@@ -1914,6 +1966,15 @@ document.addEventListener('input', e => {
     const k = el.dataset.k;
     if (k === 'name') r.name = el.value; else if (el.type === 'number') r[k] = el.value === '' ? NaN : parseFloat(el.value);
     updateRowDom(r.id); persist(); return;
+  }
+  if (el.dataset.cost || el.dataset.costamt || el.dataset.costname) {
+    const n = el.value === '' ? null : parseFloat(el.value);
+    if (el.dataset.costname) setCosts(c => { c.items[+el.dataset.costname].name = el.value; });
+    else {
+      setCosts(c => { if (el.dataset.cost) c[el.dataset.cost] = n; else c.items[+el.dataset.costamt].amt = n; });
+      el.classList.toggle('err', n < 0); paintTotals();
+    }
+    persist(); return;
   }
   if (el.dataset.inv) {
     const k = el.dataset.inv; S.inv[k] = el.type === 'number' ? (parseFloat(el.value) || 0) : el.value;
