@@ -212,6 +212,14 @@ describe('data', () => {
     const up = await o.put('/costings/' + id, { name: 'Renamed', rows: [ROW], totalLanded: 10, totalDuty: 2 });
     assert.equal(up.data.costing.name, 'Renamed');
     assert.equal((await o.get('/costings/' + id)).data.costing.rows.length, 1);
+    // import costs belong to the sheet; a save without them keeps what is there
+    assert.equal(up.data.costing.costs, null, 'an old sheet has its charges on the rows');
+    const costs = { lc: 100, cnf: '18000', transport: -5, other: '', items: [{ name: 'Demurrage', amt: 250 }], x: 1 };
+    const want = { lc: 100, cnf: 18000, transport: null, other: null, items: [{ name: 'Demurrage', amt: 250 }] };
+    assert.deepEqual((await o.put('/costings/' + id, { name: 'Renamed', rows: [ROW], costs })).data.costing.costs, want);
+    await o.put('/costings/' + id, { name: 'Renamed', rows: [ROW] });
+    assert.deepEqual((await o.get('/costings/' + id)).data.costing.costs, want);
+    assert.equal((await o.put('/costings/' + id, { name: 'X', rows: [ROW], costs: [] })).data.error, 'bad_costs');
     // another company cannot see or change it
     assert.equal((await other.get('/costings/' + id)).status, 404);
     assert.equal((await other.put('/costings/' + id, { name: 'x', rows: [] })).status, 404);

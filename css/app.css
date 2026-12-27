@@ -657,3 +657,11 @@ td .cval>div{justify-content:flex-start}
 .rval{display:grid;gap:8px;padding-top:12px;border-top:1px solid var(--line)}
 .rval .row{justify-content:space-between;flex-wrap:nowrap;gap:12px}
 .rval .btn,.rval b.num{flex:none}.rval b.num.rule{flex:0 1 50%;text-align:right}
+
+/* costs of the whole import, under the products */
+.cost-main{display:grid;gap:16px;min-width:0}
+.impc{display:grid;gap:14px}
+.impc-h{justify-content:space-between;align-items:flex-start}
+.impc-t{display:grid;justify-items:end}.impc-t b{font-size:20px}
+.impc-g{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:12px}
+.impc-x{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,150px) auto;gap:8px;align-items:center}
