@@ -159,23 +159,26 @@ function rowErrors(row) {
   if (!line(row.code)) e.push('code'); else if (!rated(row.code)) e.push('rates');
   ['freight', 'ins', 'lc', 'cnf', 'transport', 'other'].forEach(k => { if (!(row[k] >= 0)) e.push(k); });
   if (row.aval < 0) e.push('aval');
+  if (row.aval > 0 && !(row.arate > 0)) e.push('arate');
   return e;
 }
-/* A sheet row carries no charges of its own: pass its share of the import costs.
-   An invoice keeps the share it was made with, on its rows. */
+/* Assessment value: quantity x assessed price x assessment rate, or the CIF value
+   when no assessed price is given. Duty is counted on it, with nothing added.
+   A sheet row carries no charges of its own: pass its share of the import costs.
+   An invoice keeps the share it was made with, on its rows. Invoices made before
+   the assessment rate existed have none, and keep the sums they were made with. */
 function calcRow(row, code, share) {
-  const ln = rated(code || row.code);
-  if (!ln || rowErrors(row).some(x => x !== 'rates' && x !== 'code')) return null;
+  const ln = rated(code || row.code), old = share === undefined && !(row.arate > 0);
+  if (!ln || rowErrors(row).some(x => x !== 'rates' && x !== 'code' && !(old && x === 'arate'))) return null;
   const v = row.qty * row.price;
   const cif = row.term === 'FOB' ? v + row.freight + row.ins : row.term === 'CFR' ? v + row.ins : v;
-  const cifB = r2(cif * row.rate);
-  // customs may assess a higher price than the invoice; like the SRO minimum values it is CFR, so 1% insurance is added
-  const upB = row.aval > 0 ? r2(row.qty * row.aval * 1.01 * row.rate) : 0;
-  const av = r2(Math.max(cifB, upB) * 1.01);
+  const cifB = r2(cif * row.rate), assessed = row.aval > 0;
+  const av = old ? r2(Math.max(cifB, assessed ? r2(row.qty * row.aval * 1.01 * row.rate) : 0) * 1.01)
+    : assessed ? r2(row.qty * row.aval * row.arate) : cifB;
   const d = duty(av, ln.r);
   const charges = share === undefined ? r2(row.lc + row.cnf + row.transport + row.other) : share;
   const landed = r2(cifB + d.tot + charges);
-  return Object.assign({ cif: r2(cif), cifB, uplifted: upB > cifB, av, charges, landed, pp: r2(landed / row.qty) }, d);
+  return Object.assign({ cif: r2(cif), cifB, assessed, av, charges, landed, pp: r2(landed / row.qty) }, d);
 }
 /* ---------- costs of the whole import ----------
    LC, C&F, transport and other costs are paid once per import, so they sit on the
@@ -194,7 +197,7 @@ function costShares() {
 }
 const calcSheetRow = (r, code, shares = costShares()) => calcRow(r, code, shares.get(r.id) || 0);
 /* sheet rows for an invoice, each with its share */
-const rowsWithShares = () => { const sh = costShares(); return normRows(clone(S.rows)).map(r => Object.assign(r, { lc: 0, cnf: 0, transport: 0, other: sh.get(r.id) || 0 })); };
+const rowsWithShares = () => { const sh = costShares(); return normRows(clone(S.rows)).map(r => Object.assign(r, { lc: 0, cnf: 0, transport: 0, other: sh.get(r.id) || 0, arate: r.arate > 0 ? r.arate : r.rate })); };
 function totals() {
   const o = { cifB: 0, av: 0, tot: 0, charges: costSum(sheetCosts()), landed: 0, bad: 0 };
   if (!S.rows.length) o.charges = 0;
@@ -512,7 +515,7 @@ const V = {};
 const PART_COL = { goods: '#CFDCE0', CD: '#0F4A5E', RD: '#2F7E95', SD: '#7FB2C2', VAT: '#E8B24A', AIT: '#B98A2E', AT: '#F1D79A', charges: '#E2DDCE' };
 const PART_KEYS = ['goods', 'CD', 'RD', 'SD', 'VAT', 'AIT', 'AT', 'charges'];
 function shipmentParts(cifUsd, code, rate, charges, lk = line) {
-  const cifB = r2(cifUsd * rate), av = r2(cifB * 1.01), d = duty(av, lk(code).r);
+  const cifB = r2(cifUsd * rate), d = duty(cifB, lk(code).r);
   const v = { goods: cifB, CD: d.CD, RD: d.RD, SD: d.SD, VAT: d.VAT, AIT: d.AIT, AT: d.AT, charges: charges || 0 };
   return { parts: PART_KEYS.map(k => ({ k, c: PART_COL[k], v: v[k] })), total: r2(cifB + d.tot + (charges || 0)), tti: d.tti };
 }
@@ -783,7 +786,7 @@ function dashCharts() {
   comp.charges = tt.charges;
   S.rows.forEach(r => { const c = calcRow(r, undefined, 0); if (!c) return; comp.goods += c.cifB; ['CD', 'RD', 'SD', 'VAT', 'AIT', 'AT'].forEach(k => { comp[k] += c[k]; }); });
   const parts = PART_KEYS.map(k => ({ k, c: PART_COL[k], v: r2(comp[k]) }));
-  const avgTti = tt.cifB ? tt.tot / (tt.cifB * 1.01) * 100 : 0;
+  const avgTti = tt.av ? tt.tot / tt.av * 100 : 0;
   const now = new Date();
   const mk = Array.from({ length: 6 }, (_, i) => new Date(now.getFullYear(), now.getMonth() - 5 + i, 1));
   const months = mk.map(d => d.toLocaleDateString(bn() ? 'bn-BD' : 'en-GB', { month: 'short' }));
@@ -863,7 +866,7 @@ V.compare = () => {
   const need = c.codes.filter(code => line(code) && !rated(code));
   const rows = c.codes.filter(code => rated(code)).map(code => {
     const ln = rated(code);
-    const av = r2(c.value * rate * 1.01);
+    const av = r2(c.value * rate);
     const d = duty(av, ln.r);
     const landed = r2(c.value * rate + d.tot);
     return { code, ln, av, d, landed, pp: c.qty > 0 ? landed / c.qty : 0 };
@@ -876,7 +879,7 @@ V.compare = () => {
     <div class="grid3" style="align-items:end">
       <label class="f">${t('shipValue')}<input id="cv" type="number" min="0" step="0.01" data-in="cv" value="${c.value}" class="${c.value > 0 ? '' : 'err'}"></label>
       <label class="f">${t('qty')}<input id="cq" type="number" min="0" step="1" data-in="cq" value="${c.qty}" class="${c.qty > 0 ? '' : 'err'}"></label>
-      <div class="small muted">${t('rateUsed')}: <b class="num">${bdt(rate)}</b> BDT/USD · ${t('landing1')}</div>
+      <div class="small muted">${t('rateUsed')}: <b class="num">${bdt(rate)}</b> BDT/USD</div>
     </div>
     <form data-form="addCmp" class="row" style="margin-top:14px;gap:8px" novalidate>
       ${rows.map(r => r.code).concat(need).map(code => `<span class="chip code" style="display:inline-flex;align-items:center;gap:6px">${esc(code)}<button type="button" class="btn ghost" style="min-height:0;padding:0 2px" data-a="rmCmp" data-code="${esc(code)}" aria-label="${t('remove')} ${esc(code)}">${I('x').replace('<svg', '<svg width="14" height="14"')}</button></span>`).join('')}
@@ -930,13 +933,15 @@ V.costing = () => {
   <div class="row small muted" style="margin-bottom:12px;gap:16px">
     <span>${t('applyRate')}</span>
     <input id="allrate" type="number" step="0.01" min="0" value="${S.settings.rate}" style="width:120px;min-height:38px">
-    <button class="btn sec sm" data-a="applyRate">${t('apply')}</button>
-    <span>${t('landing1')}</span>
+    <button class="btn sec sm" data-a="applyRate" data-v="rate">${t('apply')}</button>
+    <span>${t('applyArate')}</span>
+    <input id="allarate" type="number" step="0.01" min="0" value="${S.rows[0].arate > 0 ? S.rows[0].arate : S.settings.rate}" style="width:120px;min-height:38px" aria-label="${t('applyArate')}">
+    <button class="btn sec sm" data-a="applyRate" data-v="arate">${t('apply')}</button>
   </div>
   <div class="cost">
     <div class="cost-main"><div class="sheet" id="sheet"><table>
       <thead><tr><th class="stick">${t('product')}</th><th>${t('hsCode')}</th><th>${t('qty')}</th><th>${t('unit')}</th><th>${t('unitPrice')}</th><th>${t('term')}</th><th>${t('freight')}</th><th>${t('insurance')}</th><th>${t('exRate')}</th>
-      <th title="${t('avalTip')}">${t('aval')}</th><th class="n">${t('av')}</th><th class="n">CD</th><th class="n">SD</th><th class="n">RD</th><th class="n">VAT</th><th class="n">AIT</th><th class="n">AT</th><th class="n">${t('totalTax')}</th>
+      <th title="${t('avalTip')}">${t('aval')}</th><th title="${t('arateTip')}">${t('arate')}</th><th class="n">${t('av')}</th><th class="n">CD</th><th class="n">SD</th><th class="n">RD</th><th class="n">VAT</th><th class="n">AIT</th><th class="n">AT</th><th class="n">${t('totalTax')}</th>
       <th class="n" title="${t('shareTip')}">${t('costShare')}</th><th class="n">${t('landedCost')}</th><th class="n">${t('perPiece')}</th><th>${t('actions')}</th></tr></thead>
       <tbody>${S.rows.map((r, i) => costRow(r, i)).join('')}</tbody>
     </table></div>
@@ -995,6 +1000,7 @@ function costRow(r, i) {
     <td>${num('ins', 'w2', '0.01', r.term === 'CIF')}</td>
     <td>${num('rate', 'w2')}</td>
     <td>${num('aval', 'w2').replace('value="NaN"', 'value=""').replace('<input ', `<input placeholder="${t('avalPh')}" title="${t('avalTip')}" `)}</td>
+    <td>${num('arate', 'w2', '0.01', !(r.aval > 0)).replace('value="NaN"', 'value=""')}</td>
     ${cell('av')}${cell('CD')}${cell('SD')}${cell('RD')}${cell('VAT')}${cell('AIT')}${cell('AT')}${cell('tot', 'k')}
     ${cell('charges')}${cell('landed', 'k')}${cell('pp', 'k')}
     <td><div class="rowacts">
@@ -1012,18 +1018,20 @@ function updateRowDom(id) {
   const fr = $('input[data-k="freight"]', tr), ins = $('input[data-k="ins"]', tr);
   if (fr) fr.disabled = r.term !== 'FOB';
   if (ins) ins.disabled = r.term === 'CIF';
+  const ar = $('input[data-k="arate"]', tr); // used only with an assessed price
+  if (ar) ar.disabled = !(r.aval > 0);
   $(`[data-err="${id}"]`).innerHTML = rowErrText(r, err);
   paintTotals();
 }
 /* customs value of the selected row, with the SRO minimums that fit its unit */
 function rowValue(r, c) {
   const mv = minValues(r.code), a = assessedOf(r.code), x = a && (a.c || a.b);
-  if (!mv.length && !x && !c.uplifted) return '';
+  if (!mv.length && !x && !c.assessed) return '';
   const fits = m => typeof m.usd === 'number' && unitKey(m.unit) === unitKey(r.unit) && !/per litre of capacity/.test(m.goods);
-  const price = c.cif / 1.01 / r.qty, usable = mv.filter(fits), used = Math.max(price, r.aval || 0);
+  const usable = mv.filter(fits), used = c.assessed ? r.aval : c.cif / r.qty;
   const low = usable.length && usable.every(m => used < m.usd * 0.995);
   return `<div class="rval"><b>${t('customsValue')}</b>
-    ${c.uplifted ? `<span class="badge or" style="justify-self:start">${t('dutyOnAssessed')}</span>` : ''}
+    ${c.assessed ? `<span class="badge or" style="justify-self:start">${t('dutyOnAssessed')}</span>` : ''}
     ${x ? `<div class="row small"><span>${t(a.c ? 'assessedAvg' : 'assessedAvgBond')}</span><b class="num">${perKg(x[0])}/kg</b></div>` : ''}
     ${mv.slice(0, 8).map(m => `<div class="row small"><span>${esc(m.goods)}</span>${fits(m) ? `<button class="btn sec sm num" data-a="useMin" data-r="${r.id}" data-v="${m.usd}">${t('useVal')} ${esc(minText(m))}</button>` : `<b class="num${typeof m.usd === 'number' ? '' : ' rule'}">${esc(minText(m))}</b>`}</div>`).join('')}
     ${mv.length > 8 ? `<button class="linkb" data-a="sources" data-code="${esc(r.code)}">+${mv.length - 8} ${t('minLines')}</button>` : ''}
@@ -1333,11 +1341,11 @@ function handleImage(file, cb, opts = {}) {
 }
 function newRow(code, extra = {}) {
   const ln = line(code); const s = S.settings;
-  return Object.assign({ id: 'r' + Date.now().toString(36) + Math.floor(Math.random() * 1e3), name: ln && ln.src === 'tariff' ? ln.d[0] : '', img: 'box', code, cands: [code], qty: 1000, unit: (ln && ln.u) || 'pcs', price: 1, term: 'CFR', freight: 0, ins: r2(1000 * 1 * s.insPct / 100), rate: s.rate, lc: 0, cnf: 0, transport: 0, other: 0, aval: NaN }, extra);
+  return Object.assign({ id: 'r' + Date.now().toString(36) + Math.floor(Math.random() * 1e3), name: ln && ln.src === 'tariff' ? ln.d[0] : '', img: 'box', code, cands: [code], qty: 1000, unit: (ln && ln.u) || 'pcs', price: 1, term: 'CFR', freight: 0, ins: r2(1000 * 1 * s.insPct / 100), rate: s.rate, lc: 0, cnf: 0, transport: 0, other: 0, aval: NaN, arate: s.rate }, extra);
 }
 
 /* ---------- sheets (costing) ---------- */
-const NUMK = ['qty', 'price', 'freight', 'ins', 'rate', 'lc', 'cnf', 'transport', 'other', 'aval'];
+const NUMK = ['qty', 'price', 'freight', 'ins', 'rate', 'lc', 'cnf', 'transport', 'other', 'aval', 'arate'];
 const normRows = rows => (rows || []).map(r => { const o = Object.assign({}, r); NUMK.forEach(k => { o[k] = o[k] === null || o[k] === undefined || o[k] === '' ? NaN : Number(o[k]); }); o.cands = Array.isArray(o.cands) ? o.cands : [o.code]; return o; });
 const sheetKey = () => JSON.stringify(S.rows) + '|' + S.sheet.name + '|' + JSON.stringify(sheetCosts());
 /* sheets saved before the costs moved off the rows: add the rows' charges up, so the total stays the same */
@@ -1358,6 +1366,7 @@ function sheetStatus() {
 function paintSheetStatus() { const e = $('#sstat'); if (e) e.innerHTML = sheetStatus(); }
 function setSheet(c) {
   S.rows = normRows(c ? c.rows : []);
+  S.rows.forEach(r => { if (!(r.arate > 0)) r.arate = r.rate; }); // sheets saved before the assessment rate existed
   const costs = !c ? null : c.costs ? Object.assign({ items: [] }, c.costs) : liftCosts(S.rows);
   S.sheet = { costs, id: c ? c.id : null, name: c ? c.name : '', savedJson: '', status: 'saved', updatedAt: c ? c.updatedAt : null };
   S.sheet.savedJson = sheetKey();
@@ -1566,7 +1575,7 @@ const A = {
   rowUp(el) { const i = S.rows.findIndex(r => r.id === el.dataset.r); if (i > 0) { [S.rows[i - 1], S.rows[i]] = [S.rows[i], S.rows[i - 1]]; render(); } },
   rowDown(el) { const i = S.rows.findIndex(r => r.id === el.dataset.r); if (i < S.rows.length - 1) { [S.rows[i + 1], S.rows[i]] = [S.rows[i], S.rows[i + 1]]; render(); } },
   rowImg(el) { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/png,image/jpeg,image/webp'; inp.addEventListener('change', () => handleImage(inp.files[0], async url => { const r = S.rows.find(x => x.id === el.dataset.r); if (!r) return; r.img = await makeThumb(url, 160); el.innerHTML = thumb(r.img); persist(); }, { noSvg: true })); inp.click(); },
-  applyRate() { const v = parseFloat($('#allrate').value); if (!(v > 0)) { toast(t('rateInvalid'), { bad: true }); return; } S.rows.forEach(r => { r.rate = v; }); render(); toast(t('rateApplied')); },
+  applyRate(el) { const k = el.dataset.v, v = parseFloat($('#all' + k).value); if (!(v > 0)) { toast(t('rateInvalid'), { bad: true }); return; } S.rows.forEach(r => { r[k] = v; }); render(); persist(); toast(t('rateApplied')); },
   switchCode(el) { const r = S.rows.find(x => x.id === el.dataset.r); r.code = el.dataset.code; const sel = $(`select[data-r="${r.id}"][data-k="code"]`); if (sel) sel.value = r.code; updateRowDom(r.id); persist(); toast(t('codeSwitched') + ' ' + r.code); },
   retrySave() { saveSheet(); },
   async newSheet() {
