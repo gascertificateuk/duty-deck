@@ -53,6 +53,12 @@ test('every minimum value points to codes in the tariff', () => {
   }
 });
 
+test('the minimum values follow the gazette where it is easy to misread', () => {
+  const all = globalThis.DD_MIN_VALUES.flatMap(r => r[0].split(' '));
+  assert.ok(!all.includes('2710.19.69'), 'listed without a value');
+  assert.ok(!all.some(c => c.startsWith('3403')), 'removed by SRO 242/2026');
+});
+
 test('a costing row keeps its assessed price, and may have none', () => {
   const [a, b] = cleanRows([{ code: '0808.10.90', aval: 0.7 }, { code: '0808.10.90' }]);
   assert.equal(a.aval, 0.7);

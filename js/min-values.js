@@ -2,6 +2,7 @@
    in force from 11 June 2026, as amended by SRO 242-Ain/2026/72/Customs (heading
    34.03 removed from 1 July 2026). Typed from the gazette; update it by hand when
    a new SRO comes. Each line: [codes, unit, goods, USD per unit or a rule].
+   2710.19.69 stands in the SRO with no goods and no value, so it is left out.
    A 4-digit code is the whole heading and "-code" is an exception to it. */
 globalThis.DD_MIN_VALUES = [
   ["0402", "kg", "Milk powder in retail pack", 4.25],
@@ -39,7 +40,7 @@ globalThis.DD_MIN_VALUES = [
   ["2517.10.90", "MT", "Pakur stone chips, by railway", 13.5],
   ["2517.10.90", "MT", "Pakur stone chips, by road", 15],
   ["2710.19.11", "MT", "Furnace oil. Follows the recognised international price (e.g. Platts) when that moves", 480],
-  ["2710.19.69 2710.19.81 2710.19.89", "MT", "Greases (mineral)", 2500],
+  ["2710.19.81 2710.19.89", "MT", "Greases (mineral)", 2500],
   ["3215", "kg", "Printing ink", 3.5],
   ["3303.00.00", "litre", "Perfumes and toilet waters", 10],
   ["3304.10.00", "kg", "Lip make-up preparations", 30],
