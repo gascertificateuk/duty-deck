@@ -1,5 +1,6 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import postgres from 'postgres';
 import '../js/hs6.js';
 import '../js/hs-search.js';
 import { bundledLines } from '../lib/official-tariff.js';
@@ -56,4 +57,19 @@ test('a new database gets the tariff by itself, and an admin import is kept', as
   const c2 = client(srv.url);
   await c2.post('/auth/login', { email: 'a@x.test', password: 'password123' });
   assert.equal((await c2.get('/tariff')).data.version.label, 'Mine');
+});
+
+test('a preview site on a shared database leaves the active tariff alone', async () => {
+  const { loadBundledTariff, BUNDLED } = await import('../lib/official-tariff.js');
+  const db = postgres(env.DATABASE_URL, { max: 1, onnotice: () => {} });
+  try {
+    await db`delete from tariff_versions where label = 'Mine'`;
+    await db`update tariff_versions set active = true`;
+    await db`update dd_meta set value = 'older' where key = ${BUNDLED.key}`;
+    process.env.VERCEL_ENV = 'preview';
+    assert.equal(await loadBundledTariff(db), false);
+    assert.equal((await db`select value from dd_meta where key = ${BUNDLED.key}`)[0].value, 'older');
+    delete process.env.VERCEL_ENV;
+    assert.equal(await loadBundledTariff(db), true, 'the live site does load it');
+  } finally { delete process.env.VERCEL_ENV; await db.end(); }
 });
