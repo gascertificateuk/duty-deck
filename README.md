@@ -98,3 +98,9 @@ npm test
 ```
 
 Photos: Unsplash (free to use under the Unsplash License). PDF export uses html2canvas and jsPDF (MIT), bundled in `js/vendor/`.
+
+## Costing sheet: comparing two HS codes
+
+A click on a product's HS code opens a comparison of that code with a similar one, using the quantity, price, rates and costs already on the line. Similar codes come from the product name (`js/hs-search.js`), the codes tried before and the same tariff heading, and only lines with known rates are listed. The note says which code fits by product name, or by AI after "Check with AI". It never recommends a code for its lower duty.
+
+Freight and insurance are typed once per import, next to the LC and C&F costs. They are split over the products by quantity × price and saved on the rows, so the CIF calculation and saved sheets keep their format.
