@@ -388,25 +388,32 @@ globalThis.DD_SEARCH = (function () {
   }
   let baseIndex = null;
 
-  /* Returns [{code: 'XXXX.XX', fit: 'strong'|'good'|'weak', score}] best first. */
-  function search(query, opts = {}) {
-    const h = load(); if (!h) return [];
-    const idx = opts.index || (baseIndex = baseIndex || buildIndex());
-    const max = opts.max || 8;
-    const all = new Set(aliasTokens(query));
-    const out = new Map();
-
-    // 1. trade names: the most specific phrases win
-    let hits = h.alias.filter(a => a.w.every(w => all.has(w)));
+  /* Entries of `list` ({ w: tokens }) whose words are all in the text, best first:
+     the most specific phrases win. rank >= 1000 means it names the goods themselves. */
+  function phraseHits(query, list) {
+    const words = aliasTokens(query), all = new Set(words);
+    let hits = list.filter(a => a.w.every(w => all.has(w)));
     hits = hits.filter(a => !hits.some(b => b !== a && b.w.length > a.w.length && a.w.every(w => b.w.includes(w))));
     // a two-letter trade name ("ac") is only trusted when nothing else matched
     const sure = hits.filter(a => a.w.length > 1 || a.w[0].length > 2);
     if (sure.length) hits = sure;
     // "charger for mobile phones" is a charger, and so is "laptop charger": what comes
     // after "for" counts less, and before it the last name wins
-    const words = aliasTokens(query), cut = words.indexOf('for') > 0 ? words.indexOf('for') : words.length;
+    const cut = words.indexOf('for') > 0 ? words.indexOf('for') : words.length;
     const rank = a => { const at = Math.max(...a.w.map(w => words.indexOf(w))); return (at > cut ? 0 : 1000) + a.w.length * 100 + at; };
     hits.sort((a, b) => rank(b) - rank(a));
+    return { hits, rank, words };
+  }
+
+  /* Returns [{code: 'XXXX.XX', fit: 'strong'|'good'|'weak', score}] best first. */
+  function search(query, opts = {}) {
+    const h = load(); if (!h) return [];
+    const idx = opts.index || (baseIndex = baseIndex || buildIndex());
+    const max = opts.max || 8;
+    const out = new Map();
+
+    // 1. trade names
+    const { hits, rank } = phraseHits(query, h.alias);
     hits.forEach((a, ai) => a.codes.forEach((c, i) => { const s = 200 - ai * 20 - i * 6; if (!out.has(c) || out.get(c).score < s) out.set(c, { code: c, fit: ai === 0 && rank(a) >= 1000 ? (i === 0 ? 'strong' : 'good') : 'weak', score: s }); }));
 
     // 2. words of the official descriptions
@@ -436,7 +443,7 @@ globalThis.DD_SEARCH = (function () {
   }
 
   return {
-    load, search, buildIndex, tokens, dot,
+    load, search, buildIndex, tokens, dot, phraseHits, phrase: p => Array.from(new Set(aliasTokens(p))),
     /* description of a 6-digit code ('8539.52'), or '' when the code does not exist */
     sub: code => { const h = load(); return (h && h.subs.get(String(code).slice(0, 7))) || ''; },
     head: code => { const h = load(); return (h && h.heads.get(String(code).replace(/\D/g, '').slice(0, 4))) || ''; },

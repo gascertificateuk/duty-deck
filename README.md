@@ -29,6 +29,13 @@ HS code finder, import costing sheet and PI/invoice builder for Bangladeshi impo
 
 Note on the Gemini free tier: Google may use free-tier prompts to improve its products, and it has per-minute and per-day limits. For private customer data or heavy use, switch to a paid key.
 
+## How the finder picks codes
+
+1. The AI first says what the goods are (from the words and up to 3 photos), then chooses only from codes that exist in the loaded tariff. Each code is "fits" or "only if", with the condition that must be true.
+2. `lib/hs-guide.js` is a hand-checked list of about 65 common products with their codes and conditions. It joins the answer only when the AI agrees on the product, and leaves out what the AI ruled out.
+3. The "Lowest tax" mark compares only codes for the same goods. It never adds a code. With equal tax rates the lower average assessed value is marked instead.
+4. When a model is slow the next one starts beside it. Without AI, the checked list and the word search answer.
+
 ## HS codes and tariff data
 
 - `js/hs6.js` holds all 5,612 six-digit codes of HS 2022 (UN Comtrade list, public domain). The finder only shows codes that are in this list or in the loaded tariff. Without a Gemini key, or when the AI is down, it matches by product name (`js/hs-search.js`).

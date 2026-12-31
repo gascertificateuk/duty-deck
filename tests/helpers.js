@@ -71,7 +71,7 @@ export const AI_RESULT = {
     { code: '8539.59.00', confidence: 12 },
     { code: '8539.77.00', confidence: 9 },
     { code: 'bad-code', confidence: 5 }
-  ].map(c => ({ ...c, title_en: 'T', title_bn: 'টি', why_en: 'Why', why_bn: 'কেন', steps: [{ en: 'Step', bn: 'ধাপ' }], docs: [{ en: 'BSTI', bn: 'বিএসটিআই' }], mistake_en: 'M', mistake_bn: 'ভুল', legal_note_en: 'Ch 85 Note 12', legal_note_bn: 'নোট', wco_en: 'WCO', wco_bn: 'ডব্লিউসিও', check_en: 'Check', check_bn: 'যাচাই' }))
+  ].map((c, i) => ({ ...c, verdict: i ? 'if' : 'fits', cond_en: 'Cond', cond_bn: 'শর্ত', title_en: 'T', title_bn: 'টি', why_en: 'Why', why_bn: 'কেন', steps: [{ en: 'Step', bn: 'ধাপ' }], docs: [{ en: 'BSTI', bn: 'বিএসটিআই' }], mistake_en: 'M', mistake_bn: 'ভুল', legal_note_en: 'Ch 85 Note 12', legal_note_bn: 'নোট'}))
 };
 
 /* A fake AI server. behaviour(desc) can return 'quota', 'notfound', 'refuse', 'garbage'. */
@@ -92,9 +92,16 @@ export async function startFakeAi() {
       if (text.includes('badkey-test')) return json(400, { error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT' } });
       if (text.includes('garbage-test')) return json(200, { candidates: [{ content: { role: 'model', parts: [{ text: 'not json at all' }] }, finishReason: 'STOP' }] });
       if (text.includes('safety-test')) return json(200, { candidates: [{ content: { role: 'model', parts: [] }, finishReason: 'SAFETY' }] });
-      // the first, short call only asks for headings
-      if (!text.includes('confidence')) return json(200, { candidates: [{ content: { role: 'model', parts: [{ text: '{"headings":["8539","94.05","9999"]}' }] }, finishReason: 'STOP' }] });
-      if (text.includes('question-test')) return json(200, { candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify({ status: 'need_more_info', product_en: 'Cooker', product_bn: '', questions: [{ en: 'Capacity?', bn: '' }], candidates: [] }) }] }, finishReason: 'STOP' }] });
+      if (text.includes('slow-test') && req.url.includes('gemini-3.8-flash')) await new Promise(r => setTimeout(r, 20000).unref());
+      // the first, short call only asks what the goods are; a photo without words shows a rice cooker
+      const photoOnly = text.includes('(none, use the photos)');
+      if (!text.includes('confidence')) {
+        const id = photoOnly ? { product: 'rice cooker', product_bn: 'রাইস কুকার', details: '700W on the label', details_bn: 'লেবেলে ৭০০ ওয়াট', sure: 'high', headings: ['8516'] }
+          : { product: 'LED bulb', product_bn: 'এলইডি বাল্ব', details: 'E27', details_bn: 'E27', sure: 'high', headings: ['8539', '94.05', '9999'] };
+        return json(200, { candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify(id) }] }, finishReason: 'STOP' }] });
+      }
+      if (photoOnly) return json(200, { candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify({ ...AI_RESULT, product_en: 'Rice cooker', candidates: [{ ...AI_RESULT.candidates[0], code: '8516.60.00' }] }) }] }, finishReason: 'STOP' }] });
+      if (text.includes('question-test')) return json(200, { candidates: [{ content: { role: 'model', parts: [{ text: JSON.stringify({ status: 'need_more_info', product_en: 'Cooker', product_bn: '', questions: [{ en: 'Capacity?', bn: '', options: [{ en: '1 L', bn: '' }, { en: '5 L', bn: '' }] }], candidates: [] }) }] }, finishReason: 'STOP' }] });
       const fenced = text.includes('fence-test');
       const out = JSON.stringify(AI_RESULT);
       return json(200, { candidates: [{ content: { role: 'model', parts: [{ text: fenced ? '```json\n' + out + '\n```' : out }] }, finishReason: 'STOP' }], usageMetadata: {} });
