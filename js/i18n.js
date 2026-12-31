@@ -146,7 +146,8 @@ window.DD_T = {
 
   // costing
   productName: ['Product name', 'পণ্যের নাম'], products: ['Products', 'পণ্য'], details: ['Details', 'বিস্তারিত'],
-  s_price: ['Price $', 'দর $'], s_freight: ['Freight $', 'ফ্রেইট $'], s_ins: ['Insur. $', 'ইন্স্যু. $'], s_aval: ['Assessed $', 'শুল্কায়ন $'],
+  inPrice: ['in the price', 'দামের মধ্যে'], shipTip: ['Freight and insurance are in dollars and count in the goods value (CIF).', 'ফ্রেইট ও ইন্স্যুরেন্স ডলারে, পণ্যের মূল্যে (সিআইএফ) ধরা হয়।'], insAuto: ['Set insurance to {p}% of goods value', 'ইন্স্যুরেন্স পণ্যের মূল্যের {p}% ধরুন'],
+  costOf: ['Cost of', 'খরচের হিসাব:'], s_price: ['Price $', 'দর $'], s_aval: ['Assessed $', 'শুল্কায়ন $'],
   goodsShort: ['Goods value', 'পণ্যের মূল্য'], ownRates: ['Exchange rates for this product only', 'শুধু এই পণ্যের বিনিময় হার'], rateMixed: ['varies', 'ভিন্ন'],
   underMin: ['Under the SRO minimum.', 'এসআরও ন্যূনতমের কম।'], seeMin: ['See minimums', 'ন্যূনতম দেখুন'],
   sameCost: ['costs the same', 'একই খরচ'], moreEach: ['more per piece', 'বেশি, প্রতি পিসে'], lessEach: ['less per piece', 'কম, প্রতি পিসে'], similar: ['Similar codes, click to compare', 'কাছাকাছি কোড, ক্লিক করে তুলনা করুন'], noSimilar: ['No similar line with rates. Search another code.', 'রেটসহ কাছাকাছি লাইন নেই। অন্য কোড খুঁজুন।'], comparedWith: ['Compared with', 'যার সাথে তুলনা'], difference: ['Difference', 'পার্থক্য'], adOnlyIf: ['Take {a} only if your goods really are: {d}.', '{a} নিন শুধু যদি পণ্যটি সত্যিই এটি হয়: {d}।'],
