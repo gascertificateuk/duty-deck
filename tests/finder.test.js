@@ -74,6 +74,24 @@ test('photos alone: all are sent, and the product seen in them brings its checke
   assert.match(JSON.stringify(sent[1]), /First look at the goods: rice cooker\. 700W/);
 });
 
+test('there is always something to compare: close codes are set apart, never offered', async () => {
+  const r = (await o.post('/hs/find', { desc: '', images: [JPG] })).data;
+  assert.ok(r.candidates.length + r.avoid.length >= 3);
+  const all = r.candidates.concat(r.avoid).map(c => c.code);
+  assert.equal(new Set(all).size, all.length);
+  assert.ok(all.every(c => c.startsWith('8516')));
+  assert.equal(r.candidates[0].info.diff[0], 'Differs');
+  const near = (await o.post('/hs/find', { desc: 'power bank', quick: true })).data;
+  assert.ok(near.candidates.length + near.avoid.length >= 3);
+  assert.ok(near.avoid.every(a => a.near && a.title[0]));
+});
+
+test('LLDPE lists both codes it can fall under', () => {
+  assert.deepEqual(guideFor('LLDPE granules').filter(c => !c.other).map(c => c.code), ['3901.10.00', '3901.40.00']);
+  assert.equal(guideFor('LDPE')[0].code, '3901.10.00');
+  assert.equal(guideFor('hdpe')[0].code, '3901.20.00');
+});
+
 test('answers to the questions reach the AI', async () => {
   await o.post('/hs/find', { desc: 'led bulb', facts: 'For vehicles? No' });
   assert.match(JSON.stringify(ai.calls[ai.calls.length - 1].body), /More facts from the user: For vehicles\? No/);

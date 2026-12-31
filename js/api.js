@@ -1,7 +1,7 @@
 /* DutyDeck API client. Every call goes to /api on the same site; the session is an
    httpOnly cookie, so nothing secret is kept in the browser. */
 window.DD_API = (function () {
-  let onExpired = null;
+  let onExpired = null, build = '';
   class ApiError extends Error {
     constructor(status, code, message, data) { super(message); this.status = status; this.code = code; this.data = data; }
   }
@@ -17,6 +17,8 @@ window.DD_API = (function () {
     } catch (e) {
       throw new ApiError(0, 'offline', 'offline');
     }
+    const v = r.headers.get('x-build');
+    if (v) { if (!build) build = v; else if (v !== build) api.stale = true; }
     if (r.status === 304) return { notModified: true };
     let data = null;
     const txt = await r.text();
@@ -28,7 +30,8 @@ window.DD_API = (function () {
     }
     return data;
   }
-  return {
+  const api = {
+    stale: false, // the site was updated after this page was opened
     ApiError,
     onExpired(fn) { onExpired = fn; },
     get: (p, o) => call('GET', p, undefined, o),
@@ -37,4 +40,5 @@ window.DD_API = (function () {
     patch: (p, b, o) => call('PATCH', p, b, o),
     del: (p, o) => call('DELETE', p, {}, o)
   };
+  return api;
 })();

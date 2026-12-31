@@ -71,7 +71,7 @@ export const AI_RESULT = {
     { code: '8539.59.00', confidence: 12 },
     { code: '8539.77.00', confidence: 9 },
     { code: 'bad-code', confidence: 5 }
-  ].map((c, i) => ({ ...c, verdict: i ? 'if' : 'fits', cond_en: 'Cond', cond_bn: 'শর্ত', title_en: 'T', title_bn: 'টি', why_en: 'Why', why_bn: 'কেন', steps: [{ en: 'Step', bn: 'ধাপ' }], docs: [{ en: 'BSTI', bn: 'বিএসটিআই' }], mistake_en: 'M', mistake_bn: 'ভুল', legal_note_en: 'Ch 85 Note 12', legal_note_bn: 'নোট'}))
+  ].map((c, i) => ({ ...c, verdict: i ? 'if' : 'fits', cond_en: 'Cond', cond_bn: 'শর্ত', title_en: 'T', title_bn: 'টি', why_en: 'Why', why_bn: 'কেন', differs_en: 'Differs', differs_bn: 'পার্থক্য', steps: [{ en: 'Step', bn: 'ধাপ' }], docs: [{ en: 'BSTI', bn: 'বিএসটিআই' }], mistake_en: 'M', mistake_bn: 'ভুল', legal_note_en: 'Ch 85 Note 12', legal_note_bn: 'নোট'}))
 };
 
 /* A fake AI server. behaviour(desc) can return 'quota', 'notfound', 'refuse', 'garbage'. */
