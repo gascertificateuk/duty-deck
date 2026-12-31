@@ -349,10 +349,11 @@ describe('AI finder (Gemini)', () => {
 
   test('trade names reach the AI, and codes are shown even when it only asks questions', async () => {
     const r = await o.post('/hs/find', { desc: 'question-test rice cooker' });
-    assert.match(JSON.stringify(ai.calls[ai.calls.length - 1].body), /point to: 8516\.60, 8516\.79/);
+    assert.match(JSON.stringify(ai.calls[ai.calls.length - 1].body), /Checked list .*8516\.60\.00: /);
     assert.equal(r.data.mode, 'ai');
-    assert.equal(r.data.questions.length, 1);
-    assert.deepEqual(r.data.candidates.map(c => [c.code.slice(0, 7), c.conf, c.fit]), [['8516.60', null, 'strong'], ['8516.79', null, 'good']]);
+    assert.deepEqual(r.data.questions[0].options.map(o => o[0]), ['1 L', '5 L']);
+    assert.equal(r.data.candidates[0].code.slice(0, 7), '8516.60');
+    assert.ok(r.data.candidates.every(c => c.conf === null && c.verdict === 'if' && c.cond[0]), 'conditions, no made-up confidence');
   });
 
   test('reads JSON inside a code fence', async () => {
@@ -366,7 +367,7 @@ describe('AI finder (Gemini)', () => {
     assert.equal(q.data.aiError, 'ai_busy');
     assert.equal(q.data.candidates[0].code, '8539.52');
     assert.equal(q.data.candidates[0].conf, null, 'no made-up confidence');
-    assert.equal(q.data.candidates[0].fit, 'strong');
+    assert.ok(q.data.candidates[0].cond[0], 'says what must be true');
     assert.equal((await o.post('/hs/find', { desc: 'garbage-test led bulb' })).data.aiError, 'ai_error');
     assert.equal((await o.post('/hs/find', { desc: 'badkey-test led bulb' })).data.aiError, 'ai_key');
     assert.equal((await o.post('/hs/find', { desc: 'quota-testzzzz' })).data.error, 'ai_busy');

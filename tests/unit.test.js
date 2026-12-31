@@ -25,13 +25,16 @@ test('mapTariffRows finds headers by common names', () => {
   assert.equal(m.lines[0].heading, '85.04');
 });
 
-test('cleanResult drops bad codes, clamps confidence, keeps 4', () => {
-  const r = cleanResult({ status: 'ok', product_en: 'X', product_bn: 'Y', questions: [{ en: 'Q', bn: 'প' }], candidates: [
-    { code: '1234.56.78', confidence: 150 }, { code: '12345678', confidence: 10 }, { code: 'abc', confidence: 90 },
-    { code: '1111.11.11', confidence: -5 }, { code: '2222.22.22', confidence: 40.6 }, { code: '3333.33.33', confidence: 20 }, { code: '4444.44.44', confidence: 30 }
+test('cleanResult drops bad codes, sorts by fit, sets wrong codes apart', () => {
+  const r = cleanResult({ status: 'ok', product_en: 'X', product_bn: 'Y', questions: [{ en: 'Q', bn: 'প', options: [{ en: 'A', bn: '' }] }], candidates: [
+    { code: '1234.56.78', verdict: 'if', confidence: 150 }, { code: '12345678', confidence: 10 }, { code: 'abc', confidence: 90 },
+    { code: '1111.11.11', verdict: 'fits', confidence: -5 }, { code: '2222.22.22', verdict: 'fits', confidence: 40.6, cond_en: 'It is red' },
+    { code: '3333.33.33', verdict: 'no', confidence: 20, why_en: 'Not a lamp' }
   ] });
-  assert.deepEqual(r.candidates.map(c => [c.code, c.conf]), [['1234.56.78', 100], ['2222.22.22', 41], ['4444.44.44', 30], ['3333.33.33', 20]]);
-  assert.deepEqual(r.questions, [['Q', 'প']]);
+  assert.deepEqual(r.candidates.map(c => [c.code, c.conf, c.verdict]), [['2222.22.22', 41, 'fits'], ['1111.11.11', 0, 'fits'], ['1234.56.78', 100, 'if']]);
+  assert.deepEqual(r.candidates[0].cond, ['It is red', '']);
+  assert.deepEqual(r.avoid.map(a => [a.code, a.why[0]]), [['3333.33.33', 'Not a lamp']]);
+  assert.deepEqual(r.questions, [{ q: ['Q', 'প'], options: [['A', '']] }]);
   assert.equal(cleanResult({ status: 'ok', candidates: [] }).status, 'need_more_info');
   assert.equal(cleanResult({ status: 'not_a_product', candidates: [{ code: '12345678', confidence: 5 }] }).candidates.length, 0);
   assert.equal(cleanResult(null).status, 'need_more_info');

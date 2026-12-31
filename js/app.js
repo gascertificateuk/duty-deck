@@ -17,7 +17,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
    Everything except the language and a small per-code guidance cache comes from
    the server (/api). */
 const defaultSettings = { company: '', address: '', bin: '', irc: '', phone: '', email: '', rate: 122.5, cnf: 18000, lcPct: 0.4, transport: 14000, insPct: 1, logo: '' };
-const blankFinder = () => ({ desc: '', mat: '', use: '', origin: 'China', img: '', imgName: '', thumb: '', status: 'idle', step: 0, result: null, err: '' });
+const blankFinder = () => ({ desc: '', mat: '', use: '', origin: 'China', imgs: [], thumb: '', facts: '', ans: {}, more: false, sort: 'fit', status: 'idle', step: 0, quick: null, result: null, err: '' });
 let S = {
   lang: LS.get('lang', 'en'),
   booted: false,
@@ -326,11 +326,11 @@ function openSources(code) {
       <a href="${D.SRC.tariff}" target="_blank" rel="noopener">${t('openNbr')} ${I('ext').replace('<svg', '<svg width="14" height="14"')}</a></div>
     ${valueBox(code)}
     ${(TAR.bySub.get(code) || []).length ? `<div class="src"><div class="k">${t('pickLine')}</div>${nearChips(TAR.bySub.get(code).map(l => l.code))}</div>` : ''}
-    ${inf ? `<div class="src"><div class="k">${t('srcNotes')}</div><div>${esc(L(inf.note))}</div>
-      <div class="chk2">${t('whatCheck')}: ${esc(L(inf.check))}</div>
+    ${inf ? `<div class="src"><div class="k">${t('srcNotes')}</div><div>${esc(L(inf.note || ['', '']) || t('noNotes'))}</div>
+      ${inf.check && L(inf.check) ? `<div class="chk2">${t('whatCheck')}: ${esc(L(inf.check))}</div>` : ''}
       <a href="${D.SRC.customs}" target="_blank" rel="noopener">${t('openCustoms')}</a></div>
-    <div class="src"><div class="k">${t('srcWco')}</div><blockquote>${esc(L(inf.wco))}</blockquote>
-      <div class="small muted">${t('wcoParaphrase')}</div>
+    <div class="src"><div class="k">${t('srcWco')}</div>${inf.wco && L(inf.wco) ? `<blockquote>${esc(L(inf.wco))}</blockquote>
+      <div class="small muted">${t('wcoParaphrase')}</div>` : ''}
       <a href="${D.SRC.wco}" target="_blank" rel="noopener">${t('openWco')}</a></div>` : `<div class="src"><div class="k">${t('srcNotes')}</div><div class="muted">${t('noNotes')}</div></div>`}
     ${inf ? `<div class="small muted">${t('aiNotesNote')}</div>` : ''}
     <div class="disc">${I('info')}<span>${rateNote()}</span></div>
@@ -480,32 +480,85 @@ function dutyTable(r) {
 }
 
 const isSaved = code => S.saved.some(p => p.code === code);
-function resultCard(c, i) {
-  const code = c.code, conf = c.conf, ln = line(code), inf = c.info || S.info[code];
-  const cls = conf >= 75 ? 'hi' : conf < 30 ? 'lo' : '';
-  const sv = isSaved(code);
-  const title = ln && ln.src === 'tariff' ? L(ln.d) : L(c.title || ['', '']) || (ln ? L(ln.d) : '');
-  const full = ln && hasRates(ln.r);
-  const near = (TAR.bySub.get(subOf(code)) || []).map(l => l.code).filter(x => x !== code).slice(0, 12);
-  return `<article class="card rc ${i === 0 ? 'top1' : ''}">
-    <div class="row" style="justify-content:space-between">
-      <span class="badge ${i === 0 ? 'or' : ''}">${i === 0 ? t('bestMatch') : t('option') + ' ' + (i + 1)}</span>
-      ${ln ? statusBadge(ln) : ''}
-    </div>
-    <div><div class="code">${esc(code)}</div><div class="small muted" style="margin-top:2px">${esc(title)}</div></div>
-    ${conf === null || conf === undefined ? `<div class="row small" style="justify-content:space-between"><span>${t('wordMatch')}</span><b>${t('fit_' + (c.fit || 'weak'))}</b></div>` : `<div><div class="row small" style="justify-content:space-between;margin-bottom:6px"><span>${t('confidence')}</span><b class="num">${conf}%</b></div>
-      <div class="meter ${cls}" role="meter" aria-valuenow="${conf}" aria-valuemin="0" aria-valuemax="100" aria-label="${t('confidence')}"><i style="width:${conf}%"></i></div></div>`}
+/* ---------- finder results ----------
+   Every figure here is worked out from the tariff and the customs value lists. The
+   AI only says which codes the goods can fall under and why. */
+const TAXES = ['CD', 'SD', 'RD', 'VAT', 'AIT', 'AT'];
+/* total tax in %. AT is not published for some codes: then the total without it, and
+   `sure` is false. Codes are ranked with the usual 7.5% in that place. */
+function taxOf(code) {
+  const ln = line(code); if (!ln || ln.r.slice(0, 5).some(v => v === null)) return null;
+  const at = ln.r[5], r = v => ln.r.slice(0, 5).concat(v);
+  return { r: ln.r, sure: at !== null, tti: tti(r(at === null ? 0 : at)), rank: tti(r(at === null ? 7.5 : at)) };
+}
+const avgOf = code => { const a = assessedOf(code); return a && a.c ? a.c[0] : null; };
+/* the lower-tax choice: only among codes for the same goods */
+function lowestTax(cands) {
+  const l = cands.filter(c => !c.other && taxOf(c.code)).map(c => ({ c, t: taxOf(c.code).rank, v: avgOf(c.code) === null ? Infinity : avgOf(c.code) }));
+  l.sort((a, b) => (Math.abs(a.t - b.t) > 0.05 ? a.t - b.t : a.v - b.v));
+  return l.length > 1 && (l[0].t < l[l.length - 1].t - 0.05) ? l[0].c.code : null;
+}
+/* all codes taxed alike: the one with the clearly lowest average assessed value */
+function lowestValue(cands) {
+  const l = cands.filter(c => !c.other && taxOf(c.code) && avgOf(c.code)).map(c => ({ c, t: taxOf(c.code).rank, v: avgOf(c.code) })).sort((a, b) => a.v - b.v);
+  return l.length > 1 && l.every(x => Math.abs(x.t - l[0].t) <= 0.05) && l[0].v < l[l.length - 1].v * 0.95 ? l[0].c.code : null;
+}
+const taxText = x => (x ? pct(Number(x.tti.toFixed(1))) + (x.sure ? '' : ' + AT') : '—');
+const LE = v => (v ? L(v) || v[0] || '' : ''); // English when the Bangla is missing
+const condText = c => LE(c.cond);
+/* why this code costs less or more than the first one, in numbers */
+function costNote(code, first) {
+  const a = taxOf(code), b = taxOf(first); if (!a || !b || code === first) return '';
+  const diff = TAXES.map((k, i) => (a.r[i] !== null && b.r[i] !== null && a.r[i] !== b.r[i] ? `${k} ${a.r[i]}% (${b.r[i]}%)` : '')).filter(Boolean);
+  const d = Number((a.rank - b.rank).toFixed(1)), va = avgOf(code), vb = avgOf(first);
+  const out = [];
+  if (d) out.push(`<span class="${d < 0 ? 'dn' : 'up'}">${t(d < 0 ? 'fx_less' : 'fx_more').replace('{n}', String(Math.abs(d)))}</span>${diff.length ? ' ' + esc(diff.join(', ')) : ''}`);
+  else out.push(t('fx_sameTax'));
+  if (va && vb && Math.abs(va - vb) / vb > 0.05) out.push(`<span class="${va < vb ? 'dn' : 'up'}">${t(va < vb ? 'fx_valLess' : 'fx_valMore')}</span>`);
+  const ma = minValues(code).length, mb = minValues(first).length;
+  if (mb && !ma) out.push(t('fx_noMinHere')); else if (ma && !mb) out.push(t('fx_minHere'));
+  return `<div class="hc-vs small"><b>${t('fx_vs')} <span class="code">${esc(first)}</span>:</b> ${out.join(' · ')}</div>`;
+}
+function resultRow(c, x) {
+  const code = c.code, ln = line(code), inf = c.info, tax = taxOf(code), sv = isSaved(code), cond = condText(c);
+  const own = ln && ln.src === 'tariff' ? shortDesc(code) : '';
+  const title = L(c.title || ['', '']) && !(ln && ln.d.includes(L(c.title))) ? L(c.title) : own || (ln ? L(ln.d) : '');
+  const near = (TAR.bySub.get(subOf(code)) || []).map(l => l.code).filter(n => n !== code).slice(0, 12);
+  const a = assessedOf(code), av = a && (a.c || a.b), min = minRange(code), why = inf && L(inf.why);
+  const fits = c.verdict === 'fits', dparts = tax ? shipmentParts(100, code, 100, 0, k => { const l = line(k); return Object.assign({}, l, { r: l.r.map(v => (v === null ? 0 : v)) }); }).parts.filter(p => p.k !== 'goods') : [];
+  const more = inf || tax;
+  return `<article class="card hc ${x.best ? 'best' : ''} ${x.low ? 'low' : ''}" data-hc="${esc(code)}">
+    <div class="hc-h"><div class="hc-id"><div class="hc-b"><b class="code">${esc(code)}</b>${x.best ? `<span class="badge navy">${t('bestMatch')}</span>` : ''}${x.low ? `<span class="badge ok">${t('fx_lowest')}</span>` : ''}${x.lowVal ? `<span class="badge ok">${t('fx_lowVal')}</span>` : ''}${ln && ln.own ? `<span class="badge or">${t('yourRates')}</span>` : ''}</div>
+      <div class="hc-t">${esc(title)}</div>${own && own !== title ? `<div class="small muted hc-o">${esc(own)}</div>` : ''}</div>
+      <div class="hc-tax"><b class="num">${taxText(tax)}</b><span class="small muted">${t('fx_totalTax')}</span></div></div>
+    ${tax ? `<div class="hc-bar" style="width:${Math.max(4, tax.tti / x.max * 100).toFixed(1)}%">${stackBar(dparts, dparts.reduce((q, p) => q + p.v, 0) || 1)}</div>` : ''}
+    ${!fits && cond ? `<div class="hc-if">${I('info')}<span><b>${t('fx_onlyIf')}</b> ${esc(cond)}</span></div>` : ''}
+    ${fits && why ? `<div class="hc-if ok">${I('check')}<span><b>${t('fx_why')}</b> ${esc(why)}</span></div>` : fits && cond ? `<div class="hc-if ok">${I('check')}<span>${esc(cond)}</span></div>` : ''}
     ${code.length === 7 ? `<div class="disc">${I('info')}<div>${near.length ? `${t('pickLine')}<div style="margin-top:8px">${nearChips(near)}</div>` : t('lastTwo') + ` <a href="${D.SRC.tariff}" target="_blank" rel="noopener">${t('openNbr')}</a>`}</div></div>` : ''}
-    ${full ? `${(() => { const sp = shipmentParts(100, code, 100, 0); const dp = sp.parts.filter(p => p.k !== 'goods'); const tot = dp.reduce((a, b) => a + b.v, 0) || 1; return `<div><div class="row small" style="justify-content:space-between;margin-bottom:6px"><span>${t('dutyMix')}</span><span class="muted">${t('per100')}</span></div>${stackBar(dp, tot)}</div>`; })()}${dutyTable(ln.r)}`
-    : `${ln && ln.r.some(v => v !== null) ? dutyTable(ln.r) : ''}<div class="needr"><span class="small">${t('ratesMissing')}</span><button class="btn sec sm" data-a="setRates" data-code="${esc(code)}">${t('setRates')}</button></div>`}
-    ${valueRows(code)}
-    ${inf && L(inf.why) ? `<div class="why"><b>${t('whyFits')}</b><br>${esc(L(inf.why))}</div>` : ''}
-    <div class="acts">
-      ${ln ? `<button class="btn pri sm" data-a="useCode" data-code="${esc(code)}">${I('calc')} ${t('useInCosting')}</button>` : ''}
-      <button class="btn sec sm" data-a="save" data-code="${esc(code)}" aria-pressed="${sv}">${I(sv ? 'saved' : 'save')} ${sv ? t('saved') : t('save')}</button>
-      <button class="btn ghost sm" data-a="sources" data-code="${esc(code)}">${I('book')} ${t('sources')}</button>
-    </div>
+    ${av || min || typeof c.conf === 'number' ? `<div class="hc-f">${av ? `<div><span>${t(a.c ? 'fx_avg' : 'assessedAvgBond')}</span><b class="num">${perKg(av[0])}/kg</b></div>` : ''}${min ? `<div><span>${t('minValue')}</span><b class="num">${esc(min)}</b></div>` : ''}${typeof c.conf === 'number' ? `<div><span>${t('confidence')}</span><b class="num">${c.conf}%</b></div>` : ''}</div>` : ''}
+    ${x.first ? costNote(code, x.first) : ''}
+    ${ln && !hasRates(ln.r) ? `<div class="needr"><span class="small">${t('ratesMissing')}</span><button class="btn sec sm" data-a="setRates" data-code="${esc(code)}">${t('setRates')}</button></div>` : ''}
+    ${more ? `<details class="hc-d" ${x.best ? 'data-best' : ''}><summary>${t('fx_details')}</summary><div class="hc-g">
+      ${ln ? `<div>${dutyTable(ln.r)}</div>` : ''}
+      <div class="hc-n">${!fits && why ? `<div><b>${t('fx_why')}</b> ${esc(why)}</div>` : ''}${fits && cond ? `<div><b>${t('fx_mustBe')}</b> ${esc(cond)}</div>` : ''}
+        ${inf && inf.steps && inf.steps.length ? `<div><b>${t('toFallUnder')}</b><ul class="docs">${inf.steps.map(q => `<li>${esc(L(q))}</li>`).join('')}</ul></div>` : ''}
+        ${inf && inf.docs && inf.docs.length ? `<div><b>${t('docsNeeded')}:</b> ${esc(inf.docs.map(L).join(', '))}</div>` : ''}
+        ${inf && inf.mistake && L(inf.mistake) ? `<div><b>${t('commonMistake')}:</b> ${esc(L(inf.mistake))}</div>` : ''}
+        ${inf && inf.note && L(inf.note) ? `<div class="muted">${esc(L(inf.note))}</div>` : ''}</div></div></details>` : ''}
+    <div class="hc-a">${ln ? `<button class="btn ${x.best ? 'pri' : 'sec'} sm" data-a="useCode" data-code="${esc(code)}">${I('calc')} ${t('useInCosting')}</button>` : ''}
+      <button class="btn ghost sm" data-a="save" data-code="${esc(code)}" aria-pressed="${sv}">${I(sv ? 'saved' : 'save')} ${sv ? t('saved') : t('save')}</button>
+      <button class="btn ghost sm" data-a="sources" data-code="${esc(code)}">${I('book')} ${t('sources')}</button>${c.checked ? `<span class="small muted hc-c" title="${esc(t('fx_checkedP'))}">${I('shield')} ${t('fx_checked')}</span>` : ''}</div>
   </article>`;
+}
+/* the list, in one or two groups */
+function resultList(cands, sort) {
+  const low = lowestTax(cands), lowV = low ? null : lowestValue(cands), max = Math.max(1, ...cands.map(c => { const x = taxOf(c.code); return x ? x.tti : 0; }));
+  const fit = cands.filter(c => c.verdict === 'fits'), first = cands[0].code, sure = fit.length > 0;
+  const row = c => resultRow(c, { best: sure && c.code === fit[0].code, low: c.code === low, lowVal: c.code === lowV, max, first });
+  if (sort === 'tax') return `<div class="hcs">${cands.slice().sort((a, b) => !!a.other - !!b.other || (taxOf(a.code) || { rank: 1e9 }).rank - (taxOf(b.code) || { rank: 1e9 }).rank).map(row).join('')}</div>`;
+  const rest = cands.filter(c => c.verdict !== 'fits'), conds = rest.some(c => condText(c));
+  return `${fit.length ? `<div class="hcs">${fit.map(row).join('')}</div>` : ''}
+    ${rest.length ? `${conds ? `<div class="hg-h"><h3>${t(fit.length ? 'fx_ifH' : 'fx_pickH')}</h3><p class="small muted">${t(fit.length ? 'fx_ifP' : 'fx_pickP')}</p></div>` : ''}<div class="hcs">${rest.map(row).join('')}</div>` : ''}`;
 }
 
 /* ---------- views ---------- */
@@ -809,55 +862,67 @@ function dashCharts() {
 }
 
 const ORIGINS = ['China', 'India', 'Vietnam', 'Thailand', 'Turkey', 'Japan', 'South Korea', 'Malaysia', 'Indonesia', 'Singapore', 'Pakistan', 'UAE', 'USA', 'United Kingdom', 'Germany', 'Italy', 'Other'];
+const MAX_PHOTOS = 3;
 V.finder = () => {
   const f = S.finder;
+  if (!S.recent) ensure('recent', async () => { S.recent = (await API.get('/hs/recent')).searches; });
+  const rec = (S.recent || []).filter((r, i, all) => L(r.product || ['', '']) && all.findIndex(q => L(q.product || ['', '']) === L(r.product)) === i).slice(0, 5);
   return pageHead(t('nav_finder'), t('finderSub')) + `
-  <div class="finder">
-    <section class="card pad" style="display:grid;gap:16px;align-content:start">
-      <div id="drop" class="drop" data-a="pick" tabindex="0" role="button" aria-label="${t('uploadImg')}">
-        ${f.img ? `<div class="prev"><img src="${esc(f.img)}" alt="${t('uploaded')}"></div><div class="small muted">${esc(f.imgName)}</div><button type="button" class="btn ghost sm" data-a="clearImg">${I('x')} ${t('removeImg')}</button>` : `${I('image')}<b>${t('dropHere')}</b><span class="small muted">${t('dropHint')}</span>`}
-      </div>
-      <input type="file" id="fimg" accept="image/png,image/jpeg,image/webp" hidden>
-      <label class="f">${t('describe')}<span class="hint">${t('describeHint')}</span><textarea id="fdesc" data-in="fdesc" placeholder="${t('describePh')}">${esc(f.desc)}</textarea></label>
-      <div class="grid3">
-        <label class="f">${t('material')}<input id="fmat" data-in="fmat" value="${esc(f.mat)}" placeholder="${t('optional')}"></label>
-        <label class="f">${t('use')}<input id="fuse" data-in="fuse" value="${esc(f.use)}" placeholder="${t('optional')}"></label>
-        <label class="f">${t('origin')}<select id="forg" data-ch="forg">${ORIGINS.map(o => `<option ${o === f.origin ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
-      </div>
-      <div class="ferr" id="ferr2" role="alert">${f.status === 'error' ? '' : esc(f.err)}</div>
-      <div class="row"><button class="btn pri" data-a="find" ${f.status === 'loading' ? 'disabled' : ''}>${I('search')} ${t('findCodes')}</button><button class="btn ghost" data-a="clearFinder">${t('clear')}</button></div>
-      <div><div class="small muted" style="margin-bottom:8px">${t('trySample')}</div><div class="chips">${D.samples.map(s => `<button class="chip" data-a="sample" data-v="${s.key}">${esc(L(s.label))}</button>`).join('')}</div></div>
-    </section>
-    <section class="card pad" style="display:grid;gap:14px;align-content:start">
-      <h3>${t('tipsH')}</h3>
-      ${[1, 2, 3, 4].map(n => `<div class="gstep"><span class="k">${n}</span><div><b>${t('tip' + n)}</b><div class="small muted">${t('tip' + n + 'p')}</div></div></div>`).join('')}
-      <div class="disc">${I('alert')}<span>${t('disclaimer')}</span></div>
-    </section>
-  </div>
-  <div id="fres" style="margin-top:24px">${finderResults()}</div>`;
+  <section class="card fs" id="drop">
+    <label class="sr" for="fdesc">${t('describe')}</label>
+    <textarea id="fdesc" data-in="fdesc" rows="2" placeholder="${t('fx_ph')}">${esc(f.desc)}</textarea>
+    <div class="fs-p">${f.imgs.map((m, i) => `<div class="fs-i"><img src="${esc(m.url)}" alt="${t('uploaded')} ${i + 1}"><button type="button" data-a="clearImg" data-i="${i}" aria-label="${t('removeImg')}">${I('x')}</button></div>`).join('')}
+      ${f.imgs.length < MAX_PHOTOS ? `<button type="button" class="fs-add ${f.imgs.length ? 'mini' : ''}" data-a="pick">${I('image')}<span><b>${t(f.imgs.length ? 'fx_addMore' : 'fx_addPhoto')}</b><small>${t(f.imgs.length ? 'fx_addMoreP' : 'fx_addPhotoP')}</small></span></button>` : ''}</div>
+    <input type="file" id="fimg" accept="image/png,image/jpeg,image/webp" multiple hidden>
+    <details class="fs-m" ${f.more || f.mat || f.use ? 'open' : ''}><summary>${t('fx_more_')}</summary><div class="grid3">
+      <label class="f">${t('material')}<input id="fmat" data-in="fmat" value="${esc(f.mat)}" placeholder="${t('fx_matPh')}"></label>
+      <label class="f">${t('use')}<input id="fuse" data-in="fuse" value="${esc(f.use)}" placeholder="${t('fx_usePh')}"></label>
+      <label class="f">${t('origin')}<select id="forg" data-ch="forg">${ORIGINS.map(o => `<option ${o === f.origin ? 'selected' : ''}>${o}</option>`).join('')}</select></label></div></details>
+    <div class="ferr" id="ferr2" role="alert">${f.status === 'error' ? '' : esc(f.err)}</div>
+    <div class="row"><button class="btn pri big" data-a="find" ${f.status === 'loading' ? 'disabled' : ''}>${I('search')} ${t('findCodes')}</button>${f.desc || f.imgs.length || f.result ? `<button class="btn ghost" data-a="clearFinder">${t('clear')}</button>` : ''}</div>
+  </section>
+  <div id="fres" class="fres">${finderResults()}</div>
+  ${f.status === 'idle' ? `<div class="ftry"><div><div class="small muted">${t('trySample')}</div><div class="chips">${D.samples.map(s => `<button class="chip" data-a="sample" data-v="${s.key}">${esc(L(s.label))}</button>`).join('')}</div></div>
+    ${rec.length ? `<div><div class="small muted">${t('recentSearches')}</div><div class="chips">${rec.map(r => `<button class="chip" data-a="openSearch" data-id="${esc(r.id)}">${esc(L(r.product))} <span class="code muted">${esc(r.code)}</span></button>`).join('')}</div></div>` : ''}</div>` : ''}`;
 };
+/* what the AI saw in the photos: the user can put it right in one step */
+function seenBox(res) {
+  const n = res.seen, f = S.finder; if (!n || !(L(n.product) || n.product[0]) || !(f.imgs.length || f.thumb || (res.query && res.query.hadImage))) return '';
+  const src = f.imgs.length ? f.imgs[0].url : f.thumb;
+  return `<form class="card seen" data-form="fixSeen" novalidate>${src ? `<img src="${esc(src)}" alt="">` : ''}
+    <div class="grow"><div class="small muted">${t('fx_seen')}</div><b>${esc(L(n.product) || n.product[0])}</b>${L(n.details) ? `<div class="small">${esc(L(n.details))}</div>` : ''}${n.sure !== 'high' ? `<div class="small warn">${t('fx_unsure')}</div>` : ''}</div>
+    <div class="seen-f"><label class="sr" for="seenFix">${t('fx_wrong')}</label><input id="seenFix" placeholder="${t('fx_wrong')}" autocomplete="off"><button class="btn sec sm" type="submit">${t('fx_again')}</button></div></form>`;
+}
+/* questions with ready answers: a tap or a word makes the next search exact */
+function askBox(res) {
+  const f = S.finder, qs = (res.questions || []).map(q => (Array.isArray(q) ? { q, options: [] } : q)); // searches saved earlier have plain questions
+  if (!qs.length) return '';
+  return `<form class="card ask" data-form="answers" novalidate><h3>${t('fx_askH')}</h3>
+    ${qs.map((q, i) => `<fieldset><legend>${esc(LE(q.q))}</legend>${q.options.length ? `<div class="chips">${q.options.map((o, k) => `<button type="button" class="chip ${f.ans[i] === k ? 'on' : ''}" data-a="answer" data-q="${i}" data-k="${k}" aria-pressed="${f.ans[i] === k}">${esc(LE(o))}</button>`).join('')}</div>` : `<input data-q="${i}" aria-label="${esc(LE(q.q))}">`}</fieldset>`).join('')}
+    <div><button class="btn sec sm" type="submit">${I('search')} ${t('fx_again')}</button></div></form>`;
+}
 function finderResults() {
   const f = S.finder;
   if (f.status === 'idle') return '';
-  if (f.status === 'loading') return `<section class="card loadbox" aria-live="polite">
-    <div style="display:grid;gap:10px;justify-items:start">
-      <div class="lstep ${f.step > 1 ? 'done' : 'on'}"><span class="dot">${f.step > 1 ? I('check').replace('<svg', '<svg width="12" height="12"') : ''}</span>${t('load1')}</div>
-      <div class="lstep ${f.step > 2 ? 'done' : f.step === 2 ? 'on' : ''}"><span class="dot"></span>${t('load2')}</div>
-      <div class="lstep ${f.step === 3 ? 'on' : ''}"><span class="dot"></span>${t('load3')}</div>
-    </div>
-    <div class="skgrid">${'<div class="sk skcard"></div>'.repeat(3)}</div></section>`;
+  if (f.status === 'loading') return `<section class="card fload" aria-live="polite"><span class="spin" aria-hidden="true"></span><div><b>${t(f.step > 1 ? 'load2' : f.imgs.length ? 'fx_loadPhoto' : 'load1')}</b><div class="small muted">${t(f.quick ? 'fx_quickP' : 'fx_wait')}</div></div></section>
+    ${f.quick ? `<div class="isquick">${resultList(f.quick, 'fit')}</div>` : '<div class="hcs"><div class="sk" style="height:150px"></div><div class="sk" style="height:150px"></div></div>'}`;
   if (f.status === 'error') return `<section class="card empty">${I('alert')}<h3>${t('errH')}</h3><p>${esc(f.err)}</p><button class="btn sec" data-a="find">${t('retry')}</button></section>`;
   const res = f.result;
   if (!res) return '';
-  const qs = res.questions && res.questions.length ? `<div class="disc" style="margin-bottom:16px">${I('info')}<span><b>${t('needMoreH')}</b><br>${res.questions.map(q => esc(L(q))).join('<br>')}</span></div>` : '';
-  if (res.status === 'not_a_product' || !res.candidates.length) return `<section class="card empty">${I('search')}<h3>${t('noMatchH')}</h3><p>${t(res.status === 'not_a_product' ? 'notProductP' : 'noMatchP')}</p>${qs}</section>`;
-  const comparable = res.candidates.filter(c => line(c.code)).length;
-  const how = res.mode === 'keyword' ? `<div class="disc" style="margin-bottom:16px">${I('info')}<span>${t(res.aiError === 'ai_off' ? (isOwner() ? 'kwOffOwner' : 'kwOff') : 'kwBusy')}</span></div>` : '';
-  return `<div class="ph" style="margin-bottom:16px"><div><h2>${t('resultsFor')} “${esc(L(res.product) || f.desc)}”</h2><p>${res.candidates.length} ${t('possibleCodes')} · ${t('origin')}: ${esc((res.query && res.query.origin) || f.origin)}</p></div>
-    <div class="row">${comparable > 1 ? `<button class="btn sec" data-a="compareSet">${I('scale')} ${t('compareThese')}</button>` : ''}</div></div>
-    ${qs}${how}
-    <div class="disc" style="margin-bottom:16px">${I('alert')}<span>${t('disclaimer')} ${rateNote()}</span></div>
-    <div class="results">${res.candidates.map((c, i) => resultCard(c, i)).join('')}</div>`;
+  if (res.status === 'not_a_product' || !res.candidates.length) return `${seenBox(res)}<section class="card empty">${I('search')}<h3>${t('noMatchH')}</h3><p>${t(res.status === 'not_a_product' ? 'notProductP' : 'noMatchP')}</p></section>${askBox(res)}`;
+  const cs = res.candidates, comparable = cs.filter(c => line(c.code)).length;
+  const how = res.mode === 'keyword' ? `<div class="disc">${I('info')}<span>${t(res.aiError === 'ai_off' ? (isOwner() ? 'kwOffOwner' : 'kwOff') : 'kwBusy')}</span></div>` : '';
+  const low = cs.find(c => c.code === lowestTax(cs)), top = cs[0], known = low && top.verdict === 'fits';
+  const save = !known ? '' : low === top ? `<div class="lowb">${I('check')}<span><b>${t('fx_bestIsLow')}</b> <span class="code">${esc(low.code)}</span>, ${taxText(taxOf(low.code))}</span></div>`
+    : taxOf(top.code) && taxOf(low.code).rank < taxOf(top.code).rank - 0.05 ? `<div class="lowb">${I('scale')}<span><b>${t('fx_lowerH')}</b> <button class="linkb code" data-a="toCode" data-code="${esc(low.code)}">${esc(low.code)}</button>, ${taxText(taxOf(low.code))} (<span class="code">${esc(top.code)}</span>: ${taxText(taxOf(top.code))}). ${condText(low) ? `${t('fx_onlyIf')} ${esc(condText(low))}` : ''}</span></div>` : '';
+  return `${seenBox(res)}
+    <div class="fr-h"><div><h2>${esc(L(res.product) || f.desc)}</h2><p class="small muted">${cs.length} ${t('possibleCodes')}${f.facts ? ' · ' + esc(f.facts) : ''}</p></div>
+      ${cs.length > 1 ? `<div class="row"><div class="seg" role="group" aria-label="${t('fx_sort')}">${[['fit', 'fx_byFit'], ['tax', 'fx_byTax']].map(([k, l]) => `<button type="button" data-a="fsort" data-v="${k}" class="${f.sort === k ? 'on' : ''}" aria-pressed="${f.sort === k}">${t(l)}</button>`).join('')}</div>${comparable > 1 ? `<button class="btn ghost sm" data-a="compareSet">${I('scale')} ${t('compareThese')}</button>` : ''}</div>` : ''}</div>
+    ${how}${save}
+    ${res.mode === 'ai' ? askBox(res) : ''}
+    ${resultList(cs, f.sort)}
+    ${res.avoid && res.avoid.length ? `<section class="avoid"><h3>${t('fx_avoidH')}</h3>${res.avoid.map(a => `<div><b class="code">${esc(a.code)}</b> <span>${esc(L(a.why) || L(a.title))}</span></div>`).join('')}</section>` : ''}
+    <p class="small muted fnote">${t('fx_note')} ${rateNote()}</p>`;
 }
 
 V.compare = () => {
@@ -1413,24 +1478,27 @@ async function runFind() {
   const f = S.finder;
   const box0 = $('#fdesc');
   if (box0) f.desc = box0.value;
-  if (!f.img && f.desc.trim().length < 3) { f.err = t('needInput'); const e = $('#ferr2'); if (e) e.textContent = f.err; if (box0) { box0.classList.add('err'); box0.focus(); } return; }
-  if (!S.features.ai && f.desc.trim().length < 2) { f.err = t('photoNeedsAi'); const e = $('#ferr2'); if (e) e.textContent = f.err; if (box0) box0.focus(); return; }
-  f.err = ''; f.status = 'loading'; f.step = 1; f.result = null;
+  const stop = k => { f.err = t(k); const e = $('#ferr2'); if (e) e.textContent = f.err; if (box0) { box0.classList.add('err'); box0.focus(); } };
+  if (!f.imgs.length && f.desc.trim().length < 2) return stop('needInput');
+  if (!S.features.ai && f.desc.trim().length < 2) return stop('photoNeedsAi');
+  f.err = ''; f.status = 'loading'; f.step = 1; f.result = null; f.quick = null; f.ans = {}; f.sort = 'fit';
   const seq = ++findSeq;
   const paint = () => { const box = $('#fres'); if (box && route() === 'finder') box.innerHTML = finderResults(); const b = $('[data-a="find"]'); if (b) b.disabled = f.status === 'loading'; };
   paint();
   const fb = $('#fres'); if (fb) fb.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  const t2 = setTimeout(() => { if (seq === findSeq && f.status === 'loading') { f.step = 2; paint(); } }, 1500);
-  const t3 = setTimeout(() => { if (seq === findSeq && f.status === 'loading') { f.step = 3; paint(); } }, 5000);
+  const t2 = setTimeout(() => { if (seq === findSeq && f.status === 'loading') { f.step = 2; paint(); } }, 4000);
+  const what = { desc: f.desc.trim(), material: f.mat.trim(), use: f.use.trim(), facts: f.facts || undefined, origin: f.origin };
+  // the checked list and the word search answer at once, while the AI is still reading
+  if (S.features.ai && what.desc.length > 1) API.post('/hs/find', { ...what, quick: true }).then(q => { if (seq === findSeq && f.status === 'loading' && q.candidates.length) { f.quick = q.candidates; paint(); } }).catch(() => { /* the full search reports any trouble */ });
   try {
-    const res = await API.post('/hs/find', { desc: f.desc.trim(), material: f.mat.trim(), use: f.use.trim(), origin: f.origin, image: f.img || undefined, thumb: f.thumb || undefined });
+    const res = await API.post('/hs/find', { ...what, images: f.imgs.length ? f.imgs.map(m => m.url) : undefined, thumb: f.thumb || undefined });
     if (seq !== findSeq) return;
     applyFindResult(res);
     S.recent = null; S.dash = null;
   } catch (e) {
     if (seq !== findSeq) return;
     f.status = 'error'; f.err = errMsg(e);
-  } finally { clearTimeout(t2); clearTimeout(t3); }
+  } finally { clearTimeout(t2); }
   if (route() === 'finder') render();
 }
 function applyFindResult(res) {
@@ -1449,19 +1517,27 @@ function makeThumb(src, size = 160) {
     im.src = src;
   });
 }
-function finderImage(file) {
-  handleImage(file, async (url, name) => { S.finder.img = url; S.finder.imgName = name; S.finder.err = ''; S.finder.thumb = await makeThumb(url); render(); }, { noSvg: true });
+/* photos go to the AI large enough to read a rating label */
+function finderImages(files) {
+  const f = S.finder, list = Array.from(files || []), room = MAX_PHOTOS - f.imgs.length;
+  if (list.length > room) toast(t('fx_max3'), { bad: true });
+  list.slice(0, Math.max(0, room)).forEach(file => handleImage(file, async (url, name) => {
+    if (S.finder !== f || f.imgs.length >= MAX_PHOTOS) return;
+    f.imgs.push({ url, name }); f.err = ''; f.facts = '';
+    if (f.imgs.length === 1) f.thumb = await makeThumb(url);
+    if (S.finder === f && route() === 'finder' && f.status !== 'loading') render();
+  }, { noSvg: true, jpeg: true, maxSide: 1500, maxMB: 25 }));
 }
 function handleImage(file, cb, opts = {}) {
   if (!file) return;
   const okType = opts.noSvg ? /^image\/(png|jpe?g|webp)$/ : /^image\/(png|jpe?g|webp|svg\+xml)$/;
   if (!okType.test(file.type)) { toast(t('badImgType'), { bad: true }); return; }
-  if (file.size > 8 * 1024 * 1024) { toast(t('imgTooBig'), { bad: true }); return; }
+  if (file.size > (opts.maxMB || 8) * 1024 * 1024) { toast(t(opts.maxMB ? 'fx_imgBig' : 'imgTooBig'), { bad: true }); return; }
   const rd = new FileReader();
   rd.onload = () => {
     if (file.type === 'image/svg+xml') { cb(rd.result, file.name); return; }
     const im = new Image();
-    im.onload = () => { const sc = Math.min(1, (opts.maxSide || 900) / Math.max(im.width, im.height)); const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(im.width * sc)); cv.height = Math.max(1, Math.round(im.height * sc)); const cx = cv.getContext('2d'); if (file.type !== 'image/png') { cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); } cx.drawImage(im, 0, 0, cv.width, cv.height); cb(file.type === 'image/png' ? cv.toDataURL('image/png') : cv.toDataURL('image/jpeg', .85), file.name); };
+    im.onload = () => { const sc = Math.min(1, (opts.maxSide || 900) / Math.max(im.width, im.height)); const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(im.width * sc)); cv.height = Math.max(1, Math.round(im.height * sc)); const cx = cv.getContext('2d'); const png = file.type === 'image/png' && !opts.jpeg; if (!png) { cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); } cx.drawImage(im, 0, 0, cv.width, cv.height); cb(png ? cv.toDataURL('image/png') : cv.toDataURL('image/jpeg', .85), file.name); };
     im.onerror = () => toast(t('badImgType'), { bad: true });
     im.src = rd.result;
   };
@@ -1630,9 +1706,12 @@ const A = {
   closeDrawer() { closeDrawer(); },
   sources(el) { openSources(el.dataset.code); },
   useMin(el) { const r = S.rows.find(x => x.id === el.dataset.r); if (!r) return; r.aval = Number(el.dataset.v); const inp = $(`[data-row="${r.id}"] input[data-k="aval"]`); if (inp) inp.value = r.aval; updateRowDom(r.id); persist(); },
-  pick(el, e) { if (e.target.closest('[data-a="clearImg"]')) return; $('#fimg').click(); },
-  clearImg(el, e) { e.stopPropagation(); Object.assign(S.finder, { img: '', imgName: '', thumb: '' }); render(); },
-  sample(el) { const s = D.samples.find(x => x.key === el.dataset.v); Object.assign(S.finder, { desc: L(s.desc), mat: L(s.mat), use: L(s.use), err: '' }); render(); runFind(); },
+  pick() { $('#fimg').click(); },
+  async clearImg(el) { const f = S.finder; f.imgs.splice(Number(el.dataset.i), 1); f.facts = ''; f.thumb = f.imgs.length ? await makeThumb(f.imgs[0].url) : ''; render(); },
+  fsort(el) { S.finder.sort = el.dataset.v; const b = $('#fres'); b.innerHTML = finderResults(); const n = $(`[data-a="fsort"][data-v="${el.dataset.v}"]`); if (n) n.focus({ preventScroll: true }); },
+  toCode(el) { const c = $(`[data-hc="${el.dataset.code}"]`); if (c) { c.scrollIntoView({ behavior: 'smooth', block: 'center' }); c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 1600); } },
+  answer(el) { const f = S.finder, q = Number(el.dataset.q), k = Number(el.dataset.k); f.ans[q] = f.ans[q] === k ? undefined : k; $$(`[data-a="answer"][data-q="${q}"]`).forEach(b => { const on = Number(b.dataset.k) === f.ans[q]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); },
+  sample(el) { const s = D.samples.find(x => x.key === el.dataset.v); S.finder = Object.assign(blankFinder(), { desc: L(s.desc), mat: L(s.mat), use: L(s.use) }); render(); runFind(); },
   clearFinder() { findSeq++; S.finder = blankFinder(); render(); },
   find() { runFind(); },
   compareSet() { go('compare'); },
@@ -1640,7 +1719,7 @@ const A = {
   async openSearch(el) {
     try {
       const d = await API.get('/hs/' + el.dataset.id);
-      S.finder = Object.assign(blankFinder(), { desc: d.query.desc || '', mat: d.query.material || '', use: d.query.use || '', origin: d.query.origin || 'China' });
+      S.finder = Object.assign(blankFinder(), { desc: d.query.desc || '', mat: d.query.material || '', use: d.query.use || '', origin: d.query.origin || 'China', thumb: d.thumb || '' });
       applyFindResult(d);
       go('finder');
     } catch (e) { toast(errMsg(e), { bad: true }); }
@@ -1943,6 +2022,23 @@ V.tariff = () => {
 
 /* forms */
 const F = {
+  /* the photo was read wrongly: the typed name leads, the photos go along */
+  fixSeen() {
+    const i = $('#seenFix'), v = i.value.trim(); if (!v) { i.focus(); return; }
+    S.finder.desc = v; S.finder.facts = ''; const b = $('#fdesc'); if (b) b.value = v; runFind();
+  },
+  answers(form) {
+    const f = S.finder, got = [];
+    (f.result.questions || []).forEach((q, i) => {
+      const plain = Array.isArray(q), inp = $(`input[data-q="${i}"]`, form), o = plain ? null : q.options[f.ans[i]];
+      const a = inp ? inp.value.trim() : LE(o);
+      if (a) got.push(`${LE(plain ? q : q.q)} ${a}`);
+    });
+    if (!got.length) { const x = $('input, .chip', form); if (x) x.focus(); return; }
+    f.facts = [f.facts, ...got].filter(Boolean).join('; ').slice(0, 600);
+    if (f.desc.trim().length < 2 && !f.imgs.length && f.result.product) { f.desc = f.result.product[0]; const b = $('#fdesc'); if (b) b.value = f.desc; }
+    runFind();
+  },
   quick() { A.quickLook(); },
   async login() {
     const e = $('#le').value.trim(), p = $('#lp').value;
@@ -2151,7 +2247,7 @@ document.addEventListener('input', e => {
   const k = el.dataset.in;
   if (k === 'sheetName') { S.sheet.name = el.value.slice(0, 120); persist(); return; }
   if (k === 'ocode') { el.classList.remove('err'); fail('ocerr', ''); clearTimeout(dbT); dbT = setTimeout(() => { const box = $('#ocres'); if (box) box.innerHTML = codeHits(el.value); }, 150); return; }
-  if (k === 'fdesc') { S.finder.desc = el.value; el.classList.remove('err'); }
+  if (k === 'fdesc') { S.finder.desc = el.value; S.finder.facts = ''; el.classList.remove('err'); }
   if (k === 'fmat') S.finder.mat = el.value;
   if (k === 'fuse') S.finder.use = el.value;
   if (k === 'cv' || k === 'cq') {
@@ -2176,7 +2272,7 @@ document.addEventListener('change', e => {
     API.patch('/team/' + m.id, { role }).then(() => { m.role = role; render(); toast(m.name + ' → ' + t(role)); })
       .catch(err => { m.role = old; render(); toast(errMsg(err), { bad: true }); });
   }
-  if (el.id === 'fimg') { finderImage(el.files[0]); el.value = ''; }
+  if (el.id === 'fimg') { finderImages(el.files); el.value = ''; }
   if (el.id === 'logoIn') handleImage(el.files[0], url => { S.inv.logo = url; render(); });
   if (el.id === 'sigIn') handleImage(el.files[0], url => { S.inv.sig = url; render(); });
   if (el.id === 'setLogoIn') { handleImage(el.files[0], url => { S.settings.logo = url; saveCompany(null, t('logoUpdated')); }, { maxSide: 400 }); el.value = ''; }
@@ -2186,8 +2282,12 @@ document.addEventListener('change', e => {
   const d = e.target.closest && e.target.closest('#drop'); if (!d) return;
   e.preventDefault();
   d.classList.toggle('over', ev === 'dragover');
-  if (ev === 'drop') finderImage(e.dataTransfer.files[0]);
+  if (ev === 'drop') finderImages(e.dataTransfer.files);
 }));
+document.addEventListener('paste', e => {
+  const fs = Array.from((e.clipboardData && e.clipboardData.files) || []).filter(f => /^image\//.test(f.type));
+  if (fs.length && route() === 'finder') { e.preventDefault(); finderImages(fs); }
+});
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
 window.addEventListener('resize', () => fitA4());
 
