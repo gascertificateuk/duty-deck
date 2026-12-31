@@ -917,7 +917,6 @@ V.compare = () => {
 V.costing = () => {
   const tt = totals();
   return pageHead(t('nav_costing'), t('costSub'), `
-    <button class="btn sec" data-a="addRow">${I('plus')} ${t('addRow')}</button>
     <button class="btn sec" data-a="genInv" data-v="CI" ${S.rows.length ? '' : 'disabled'}>${I('file')} ${t('genInvoice')}</button>
     <button class="btn pri" data-a="genInv" data-v="PI" ${S.rows.length ? '' : 'disabled'}>${I('file')} ${t('genPI')}</button>`) + `
   <div class="row" style="margin-bottom:14px;gap:10px">
@@ -929,26 +928,39 @@ V.costing = () => {
     <button class="btn ghost sm" data-a="newSheet">${I('plus')} ${t('newSheet')}</button>
   </div>
   ${S.rows.length ? `
-  <div class="totals" id="tots">${totCards(tt)}</div>
-  <div class="row small muted" style="margin-bottom:12px;gap:16px">
-    <span>${t('applyRate')}</span>
-    <input id="allrate" type="number" step="0.01" min="0" value="${S.settings.rate}" style="width:120px;min-height:38px">
-    <button class="btn sec sm" data-a="applyRate" data-v="rate">${t('apply')}</button>
-    <span>${t('applyArate')}</span>
-    <input id="allarate" type="number" step="0.01" min="0" value="${S.rows[0].arate > 0 ? S.rows[0].arate : S.settings.rate}" style="width:120px;min-height:38px" aria-label="${t('applyArate')}">
-    <button class="btn sec sm" data-a="applyRate" data-v="arate">${t('apply')}</button>
-  </div>
-  <div class="cost">
-    <div class="cost-main"><div class="sheet" id="sheet"><table>
-      <thead><tr><th class="stick">${t('product')}</th><th>${t('hsCode')}</th><th>${t('qty')}</th><th>${t('unit')}</th><th>${t('unitPrice')}</th><th>${t('term')}</th><th>${t('freight')}</th><th>${t('insurance')}</th><th>${t('exRate')}</th>
-      <th title="${t('avalTip')}">${t('aval')}</th><th title="${t('arateTip')}">${t('arate')}</th><th class="n">${t('av')}</th><th class="n">CD</th><th class="n">SD</th><th class="n">RD</th><th class="n">VAT</th><th class="n">AIT</th><th class="n">AT</th><th class="n">${t('totalTax')}</th>
-      <th class="n" title="${t('shareTip')}">${t('costShare')}</th><th class="n">${t('landedCost')}</th><th class="n">${t('perPiece')}</th><th>${t('actions')}</th></tr></thead>
-      <tbody>${S.rows.map((r, i) => costRow(r, i)).join('')}</tbody>
-    </table></div>
+  <div class="totals ctot" id="tots">${totCards(tt)}</div>
+  <div class="cost" id="cost">
+    <div class="cost-main">
+    <section class="card crates">${rateBox('rate')}${rateBox('arate')}</section>
+    <div class="prods" id="plist">${S.rows.map((r, i) => prodCard(r, i)).join('')}</div>
+    <button class="paddbtn" data-a="addRow">${I('plus')} ${t('addRow')}</button>
     <section class="card pad impc" id="impc">${importCosts()}</section></div>
     <aside class="side-p" id="sidep"></aside>
   </div>` : `<section class="card empty">${I('calc')}<h3>${t('noRowsH')}</h3><p>${t('noRowsP')}</p><div class="row" style="justify-content:center"><button class="btn pri" data-a="addRow">${I('plus')} ${t('addRow')}</button><a class="btn sec" href="#finder">${t('nav_finder')}</a></div></section>`}`;
 };
+/* ---------- products on the sheet ----------
+   One product is open for editing, the others are one line each, so nothing on the
+   sheet is wider than the screen. */
+const curRow = () => S.rows.find(r => r.id === S.sel) || S.rows[0];
+const isOpen = r => !S.shut && r === curRow();
+function openRow(id) { S.sel = id; S.shut = false; }
+/* the rate all products share, or NaN when they differ */
+const sheetRate = k => (S.rows.length && S.rows.every(r => r[k] === S.rows[0][k]) ? S.rows[0][k] : NaN);
+const numVal = v => (Number.isNaN(v) || v === null || v === undefined ? '' : v);
+const rateBox = k => { const v = sheetRate(k), l = t(k === 'rate' ? 'applyRate' : 'applyArate'); return `<label class="crate"><span>${l}</span><span class="crate-in"><b>1 USD =</b><input type="number" inputmode="decimal" step="0.01" min="0" data-allrate="${k}" value="${numVal(v)}" placeholder="${t('rateMixed')}"><b>৳</b></span></label>`; };
+/* keep the two shared rates and the open product's own rates showing the same numbers */
+function syncRates(from) {
+  ['rate', 'arate'].forEach(k => { const i = $(`[data-allrate="${k}"]`); if (i && i !== from) { i.value = numVal(sheetRate(k)); i.classList.remove('err'); } });
+  const r = curRow(); if (!r) return;
+  ['rate', 'arate'].forEach(k => { const i = $(`#plist [data-k="${k}"]`); if (i && i !== from) i.value = numVal(r[k]); });
+}
+function setAllRates(k, v, from) {
+  const old = Number.isNaN(sheetRate(k)) ? S.rows.map(r => [r, r[k]]) : null;
+  S.rows.forEach(r => { r[k] = v; });
+  if (old) toast(t('rateApplied'), { undo: () => { old.forEach(([r, x]) => { r[k] = x; }); render(); } });
+  syncRates(from);
+  S.rows.forEach(r => paintRow(r)); paintTotals(); persist();
+}
 /* one place for what is paid once per import */
 function importCosts() {
   const c = sheetCosts();
@@ -964,8 +976,8 @@ function paintTotals() {
   const sh = costShares();
   S.rows.forEach(r => {
     const c = calcSheetRow(r, undefined, sh);
-    $$(`tr[data-row="${r.id}"] td[data-c]`).forEach(td => {
-      const v = c ? bdt(c[td.dataset.c]) : '—';
+    $$(`[data-row="${r.id}"] [data-c]`).forEach(td => {
+      const v = c ? tk(c[td.dataset.c]) : '—';
       if (td.textContent !== v) { td.textContent = v; td.classList.remove('flash'); void td.offsetWidth; td.classList.add('flash'); }
     });
   });
@@ -980,48 +992,77 @@ const totCards = tt => `
   <div class="card tot"><div class="small muted">${t('charges')}</div><div class="v" data-t="charges">${tk(tt.charges)}</div></div>
   <div class="card tot hl"><div class="small muted">${t('totalLanded')}</div><div class="v" data-t="landed">${tk(tt.landed)}</div>${tt.bad ? `<div class="small" style="color:#ffb4a8">${tt.bad} ${t('rowsNeedFix')}</div>` : ''}</div>`;
 const rowErrText = (r, err) => (!err.length ? '' : err.length === 1 && err[0] === 'rates' ? `<button class="linkb" data-a="setRates" data-code="${esc(r.code)}">${t('setRates')}</button>` : t('fixRow'));
-function costRow(r, i) {
-  const err = rowErrors(r);
-  const e = k => err.includes(k) ? 'err' : '';
-  const num = (k, cls, step = '0.01', dis = false) => `<input type="number" class="${cls} ${e(k)}" data-r="${r.id}" data-k="${k}" value="${r[k]}" step="${step}" min="0" ${dis ? 'disabled' : ''} aria-label="${t(k === 'ins' ? 'insurance' : k === 'rate' ? 'exRate' : k === 'lc' ? 'lcCharge' : k === 'cnf' ? 'cnfCharge' : k === 'other' ? 'otherCost' : k === 'price' ? 'unitPrice' : k)}">`;
+const UNITS = ['pcs', 'm', 'kg', 'set', 'pair', 'carton'];
+const TERMS = ['FOB', 'CFR', 'CIF'];
+const rowMeta = r => `<b class="code">${esc(r.code)}</b> · ${r.qty > 0 ? esc(String(r.qty)) : '—'} ${esc(r.unit || '')} × $${r.price > 0 ? esc(String(r.price)) : '—'} · ${esc(r.term)}`;
+const rowFlag = err => (!err.length ? '' : t(err.join() === 'rates' ? 'ratesMissing' : 'fixRow'));
+function prodCard(r, i) {
+  const c = calcSheetRow(r), open = isOpen(r), err = rowErrors(r);
+  const val = k => `<b class="num" data-c="${k}">${c ? tk(c[k]) : '—'}</b>`;
+  return `<section class="card prod ${open ? 'open' : ''}" data-row="${r.id}">
+    <div class="prod-h"><button class="thumbbtn" data-a="rowImg" data-r="${r.id}" aria-label="${t('rowImage')}" title="${t('rowImage')}">${thumb(r.img)}</button>
+      <button class="prod-t" data-a="rowOpen" data-r="${r.id}" aria-expanded="${open}">
+        <span class="prod-n"><b data-m="name">${esc(r.name || t('noName'))}</b><span class="small muted" data-m="meta">${rowMeta(r)}</span><span class="rowerr" data-m="flag">${rowFlag(err)}</span></span>
+        ${open ? '' : `<span class="prod-s"><span><small>${t('dutiesTaxes')}</small>${val('tot')}</span><span><small>${t('landedCost')}</small>${val('landed')}</span><span class="hl"><small>${t('perPiece')}</small>${val('pp')}</span></span>`}
+        <span class="prod-x">${I('down')}</span></button></div>
+    ${open ? prodForm(r, i, c, err) : ''}</section>`;
+}
+function prodForm(r, i, c, err) {
+  const num = (k, step = '0.01', more = '') => `<input type="number" inputmode="decimal" class="${err.includes(k) ? 'err' : ''}" data-r="${r.id}" data-k="${k}" value="${numVal(r[k])}" step="${step}" min="0" ${more}>`;
   const codes = Array.from(new Set(r.cands.concat([r.code])));
   const others = allLines().filter(c2 => !codes.includes(c2) && c2.slice(0, 4) === r.code.slice(0, 4)).slice(0, 60);
-  const c = calcSheetRow(r);
-  const cell = (k, cls = '') => `<td class="c ${cls}" data-c="${k}">${c ? bdt(c[k]) : '—'}</td>`;
-  return `<tr data-row="${r.id}" class="${S.sel === r.id ? 'sel' : ''}">
-    <td class="stick"><div class="row" style="flex-wrap:nowrap;gap:8px"><button class="thumbbtn" data-a="rowImg" data-r="${r.id}" aria-label="${t('rowImage')}">${thumb(r.img)}</button>
-      <div><input class="w3 ${e('name')}" data-r="${r.id}" data-k="name" value="${esc(r.name)}" aria-label="${t('product')}"><div class="rowerr" data-err="${r.id}">${rowErrText(r, err)}</div></div></div></td>
-    <td><select class="w3" data-r="${r.id}" data-k="code" aria-label="${t('hsCode')}"><optgroup label="${t('candidates')}">${codes.map(cd => `<option ${cd === r.code ? 'selected' : ''}>${cd}</option>`).join('')}</optgroup>${others.length ? `<optgroup label="${t('sameHeading')}">${others.map(c2 => `<option>${c2}</option>`).join('')}</optgroup>` : ''}<option value="__other">${t('otherCode')}</option></select></td>
-    <td>${num('qty', 'w2', '1')}</td>
-    <td><select class="w2" data-r="${r.id}" data-k="unit" aria-label="${t('unit')}">${Array.from(new Set(['pcs', 'm', 'kg', 'set', 'pair', 'carton', r.unit].filter(Boolean))).map(u => `<option ${u === r.unit ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></td>
-    <td>${num('price', 'w2')}</td>
-    <td><select class="w2" data-r="${r.id}" data-k="term" aria-label="${t('term')}">${['FOB', 'CFR', 'CIF'].map(u => `<option ${u === r.term ? 'selected' : ''}>${u}</option>`).join('')}</select></td>
-    <td>${num('freight', 'w2', '0.01', r.term !== 'FOB')}</td>
-    <td>${num('ins', 'w2', '0.01', r.term === 'CIF')}</td>
-    <td>${num('rate', 'w2')}</td>
-    <td>${num('aval', 'w2').replace('value="NaN"', 'value=""').replace('<input ', `<input placeholder="${t('avalPh')}" title="${t('avalTip')}" `)}</td>
-    <td>${num('arate', 'w2', '0.01', !(r.aval > 0)).replace('value="NaN"', 'value=""')}</td>
-    ${cell('av')}${cell('CD')}${cell('SD')}${cell('RD')}${cell('VAT')}${cell('AIT')}${cell('AT')}${cell('tot', 'k')}
-    ${cell('charges')}${cell('landed', 'k')}${cell('pp', 'k')}
-    <td><div class="rowacts">
-      <button class="btn ghost" data-a="rowUp" data-r="${r.id}" aria-label="${t('moveUp')}" ${i === 0 ? 'disabled' : ''}>${I('up')}</button>
-      <button class="btn ghost" data-a="rowDown" data-r="${r.id}" aria-label="${t('moveDown')}" ${i === S.rows.length - 1 ? 'disabled' : ''}>${I('down')}</button>
-      <button class="btn ghost" data-a="rowDup" data-r="${r.id}" aria-label="${t('duplicate')}">${I('copy')}</button>
-      <button class="btn ghost danger" data-a="rowDel" data-r="${r.id}" aria-label="${t('delete')}">${I('trash')}</button></div></td>
-  </tr>`;
+  const val = k => `<b class="num" data-c="${k}">${c ? tk(c[k]) : '—'}</b>`;
+  const own = Number.isNaN(sheetRate('rate')) || Number.isNaN(sheetRate('arate')) || err.includes('rate') || err.includes('arate');
+  const step = (n, h, body) => `<div class="pstep"><h4><i>${n}</i>${h}</h4>${body}</div>`;
+  return `<div class="prod-b">
+    ${step(1, t('product'), `<div class="pfields">
+      <label class="f">${t('productName')}<input class="${err.includes('name') ? 'err' : ''}" data-r="${r.id}" data-k="name" value="${esc(r.name)}" autocomplete="off"></label>
+      <label class="f">${t('hsCode')}<select class="code" data-r="${r.id}" data-k="code"><optgroup label="${t('candidates')}">${codes.map(cd => `<option ${cd === r.code ? 'selected' : ''}>${cd}</option>`).join('')}</optgroup>${others.length ? `<optgroup label="${t('sameHeading')}">${others.map(c2 => `<option>${c2}</option>`).join('')}</optgroup>` : ''}<option value="__other">${t('otherCode')}</option></select></label></div>
+      <p class="small muted pdesc" data-m="desc">${rowDesc(r)}</p>`)}
+    ${step(2, t('priceStep'), `<div class="pline">
+      <div class="f wide"><label for="q_${r.id}">${t('qty')}</label><span class="joined">${num('qty', '1', `id="q_${r.id}"`)}<select data-r="${r.id}" data-k="unit" aria-label="${t('unit')}">${Array.from(new Set(UNITS.concat([r.unit]).filter(Boolean))).map(u => `<option ${u === r.unit ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></span></div>
+      <label class="f">${t('unitPrice')}${num('price')}</label>
+      <div class="f mid"><span id="tl_${r.id}">${t('term')}</span><div class="seg pterm" role="group" aria-labelledby="tl_${r.id}">${TERMS.map(u => `<button type="button" class="${u === r.term ? 'on' : ''}" data-a="setTerm" data-r="${r.id}" data-v="${u}" aria-pressed="${u === r.term}">${u}</button>`).join('')}</div></div>
+      <label class="f" data-w="freight" ${needsField(r, 'freight') ? '' : 'hidden'}>${t('freight')}${num('freight')}</label>
+      <label class="f" data-w="ins" ${needsField(r, 'ins') ? '' : 'hidden'}>${t('insurance')}${num('ins')}</label></div>`)}
+    ${step(3, t('customsStep'), `<div class="pfields">
+      <label class="f" title="${t('avalTip')}">${t('aval')}${num('aval', '0.01', `placeholder="${t('avalPh')}"`)}</label>
+      <div class="pav"><span class="small muted">${t('av')}</span>${val('av')}</div></div>
+      <div data-m="value">${c ? rowValue(r, c) : ''}</div>
+      <details class="pown" ${own ? 'open' : ''}><summary>${t('ownRates')}</summary><div class="pfields"><label class="f">${t('exRate')}${num('rate')}</label><label class="f" title="${t('arateTip')}">${t('arate')}${num('arate', '0.01', r.aval > 0 ? '' : 'disabled')}</label></div></details>`)}
+    <div class="rowerr" data-err="${r.id}">${rowErrText(r, err)}</div>
+    <div class="psum"><span><small>${t('goodsShort')}</small>${val('cifB')}</span><i>+</i><span><small>${t('dutiesTaxes')}</small>${val('tot')}</span><i>+</i><span title="${t('shareTip')}"><small>${t('costShare')}</small>${val('charges')}</span><i>=</i><span><small>${t('landedCost')}</small>${val('landed')}</span><span class="hl"><small>${t('perPiece')}</small>${val('pp')}</span></div>
+    <div class="pduty">${['CD', 'SD', 'RD', 'VAT', 'AIT', 'AT'].map(k => `<span><small>${k}</small>${val(k)}</span>`).join('')}</div>
+    <div class="pact">
+      <button class="btn ghost sm" data-a="rowDup" data-r="${r.id}">${I('copy')} ${t('duplicate')}</button>
+      <button class="btn ghost sm" data-a="rowUp" data-r="${r.id}" ${i === 0 ? 'disabled' : ''} aria-label="${t('moveUp')}" title="${t('moveUp')}">${I('up')}</button>
+      <button class="btn ghost sm" data-a="rowDown" data-r="${r.id}" ${i === S.rows.length - 1 ? 'disabled' : ''} aria-label="${t('moveDown')}" title="${t('moveDown')}">${I('down')}</button>
+      <span class="sp"></span><button class="btn ghost sm danger" data-a="rowDel" data-r="${r.id}">${I('trash')} ${t('delete')}</button></div>
+  </div>`;
+}
+const rowDesc = r => { const l = line(r.code); return l ? esc(L(l.d)) : ''; };
+/* freight counts only on FOB, insurance on FOB and CFR. A blank one still shows, because it has to be filled. */
+const needsField = (r, k) => (k === 'freight' ? r.term === 'FOB' : r.term !== 'CIF') || !(r[k] >= 0);
+function paintList() { const l = $('#plist'); if (l) l.innerHTML = S.rows.map((r, i) => prodCard(r, i)).join(''); updateSide(); }
+function showRow(id) { const el = $(`[data-row="${id}"]`); if (el && (el.getBoundingClientRect().top < 72 || el.getBoundingClientRect().top > innerHeight * 0.6)) el.scrollIntoView({ block: 'start' }); }
+/* everything on a product that is not one of the calculated amounts */
+function paintRow(r) {
+  const box = $(`[data-row="${r.id}"]`); if (!box) return;
+  const err = rowErrors(r), put = (k, h) => { const e = $(`[data-m="${k}"]`, box); if (e) e.innerHTML = h; };
+  put('name', esc(r.name || t('noName'))); put('meta', rowMeta(r)); put('flag', rowFlag(err));
+  if (!isOpen(r)) return;
+  put('desc', rowDesc(r));
+  $$('input[data-k]', box).forEach(inp => inp.classList.toggle('err', err.includes(inp.dataset.k)));
+  ['freight', 'ins'].forEach(k => { const w = $(`[data-w="${k}"]`, box); w.hidden = !needsField(r, k) && !w.contains(document.activeElement); });
+  $$('[data-a="setTerm"]', box).forEach(b => { const on = b.dataset.v === r.term; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $('input[data-k="arate"]', box).disabled = !(r.aval > 0); // used only with an assessed price
+  if (err.includes('rate') || err.includes('arate')) $('.pown', box).open = true;
+  const c = calcSheetRow(r); put('value', c ? rowValue(r, c) : '');
+  $(`[data-err="${r.id}"]`).innerHTML = rowErrText(r, err);
 }
 function updateRowDom(id) {
-  const r = S.rows.find(x => x.id === id); const tr = $(`tr[data-row="${id}"]`);
-  if (!r || !tr) return;
-  const err = rowErrors(r);
-  $$('input[data-k]', tr).forEach(inp => inp.classList.toggle('err', err.includes(inp.dataset.k)));
-  const fr = $('input[data-k="freight"]', tr), ins = $('input[data-k="ins"]', tr);
-  if (fr) fr.disabled = r.term !== 'FOB';
-  if (ins) ins.disabled = r.term === 'CIF';
-  const ar = $('input[data-k="arate"]', tr); // used only with an assessed price
-  if (ar) ar.disabled = !(r.aval > 0);
-  $(`[data-err="${id}"]`).innerHTML = rowErrText(r, err);
-  paintTotals();
+  const r = S.rows.find(x => x.id === id); if (!r) return;
+  paintRow(r); paintTotals();
 }
 /* customs value of the selected row, with the SRO minimums that fit its unit */
 function rowValue(r, c) {
@@ -1030,7 +1071,7 @@ function rowValue(r, c) {
   const fits = m => typeof m.usd === 'number' && unitKey(m.unit) === unitKey(r.unit) && !/per litre of capacity/.test(m.goods);
   const usable = mv.filter(fits), used = c.assessed ? r.aval : c.cif / r.qty;
   const low = usable.length && usable.every(m => used < m.usd * 0.995);
-  return `<div class="rval"><b>${t('customsValue')}</b>
+  return `<div class="rval">
     ${c.assessed ? `<span class="badge or" style="justify-self:start">${t('dutyOnAssessed')}</span>` : ''}
     ${x ? `<div class="row small"><span>${t(a.c ? 'assessedAvg' : 'assessedAvgBond')}</span><b class="num">${perKg(x[0])}/kg</b></div>` : ''}
     ${mv.slice(0, 8).map(m => `<div class="row small"><span>${esc(m.goods)}</span>${fits(m) ? `<button class="btn sec sm num" data-a="useMin" data-r="${r.id}" data-v="${m.usd}">${t('useVal')} ${esc(minText(m))}</button>` : `<b class="num${typeof m.usd === 'number' ? '' : ' rule'}">${esc(minText(m))}</b>`}</div>`).join('')}
@@ -1040,7 +1081,7 @@ function rowValue(r, c) {
 }
 function updateSide() {
   const box = $('#sidep'); if (!box) return;
-  const r = S.rows.find(x => x.id === S.sel) || S.rows[0];
+  const r = curRow();
   if (!r) { box.innerHTML = ''; return; }
   const codes = Array.from(new Set(r.cands.concat([r.code]))).filter(c => c === r.code || line(c));
   const sh = costShares();
@@ -1050,7 +1091,6 @@ function updateSide() {
   box.innerHTML = `<section class="card pad" style="display:grid;gap:14px">
     <div><div class="small muted">${t('selectedRow')}</div><h3 style="margin-top:2px">${esc(r.name || '—')}</h3></div>
     ${cur && cur.c ? (() => { const c = cur.c; const parts = PART_KEYS.map(k => ({ k, c: PART_COL[k], v: k === 'goods' ? c.cifB : k === 'charges' ? c.charges : c[k] })); return `<div class="mix"><div class="mixtop"><b class="num">${tk(c.pp)}</b><span class="small muted">${t('perPiece')}</span></div>${stackBar(parts, c.landed)}${partList(parts, c.landed)}</div>`; })() : ''}
-    ${ok ? rowValue(r, cur.c) : ''}
     ${ok ? `<div class="vs">${opts.map(o => { if (!o.c) return `<div class="opt"><b class="code">${o.code}</b><div class="small muted">${esc(L(line(o.code).d))}</div><button class="btn sec sm" data-a="setRates" data-code="${o.code}">${t('setRates')}</button></div>`; const diff = o.c.landed - cur.c.landed; return `<div class="opt ${o.code === r.code ? 'cur' : ''}">
       <div class="row"><b class="code">${o.code}</b>${o.code === r.code ? `<span class="badge or">${t('current')}</span>` : `<span class="small" style="font-weight:700;color:${diff < 0 ? 'var(--ok)' : 'var(--bad)'}">${diff < 0 ? t('saves') + ' ' + tk(-diff) : '+' + tk(diff)}</span>`}</div>
       <div class="small muted">${esc(L(line(o.code).d))}</div>
@@ -1341,7 +1381,7 @@ function handleImage(file, cb, opts = {}) {
 }
 function newRow(code, extra = {}) {
   const ln = line(code); const s = S.settings;
-  return Object.assign({ id: 'r' + Date.now().toString(36) + Math.floor(Math.random() * 1e3), name: ln && ln.src === 'tariff' ? ln.d[0] : '', img: 'box', code, cands: [code], qty: 1000, unit: (ln && ln.u) || 'pcs', price: 1, term: 'CFR', freight: 0, ins: r2(1000 * 1 * s.insPct / 100), rate: s.rate, lc: 0, cnf: 0, transport: 0, other: 0, aval: NaN, arate: s.rate }, extra);
+  return Object.assign({ id: 'r' + Date.now().toString(36) + Math.floor(Math.random() * 1e3), name: ln && ln.src === 'tariff' ? ln.d[0] : '', img: 'box', code, cands: [code], qty: 1000, unit: (ln && ln.u) || 'pcs', price: 1, term: 'CFR', freight: 0, ins: r2(1000 * 1 * s.insPct / 100), rate: sheetRate('rate') || s.rate, lc: 0, cnf: 0, transport: 0, other: 0, aval: NaN, arate: sheetRate('arate') || sheetRate('rate') || s.rate }, extra);
 }
 
 /* ---------- sheets (costing) ---------- */
@@ -1370,7 +1410,7 @@ function setSheet(c) {
   const costs = !c ? null : c.costs ? Object.assign({ items: [] }, c.costs) : liftCosts(S.rows);
   S.sheet = { costs, id: c ? c.id : null, name: c ? c.name : '', savedJson: '', status: 'saved', updatedAt: c ? c.updatedAt : null };
   S.sheet.savedJson = sheetKey();
-  S.sel = null;
+  S.sel = null; S.shut = false;
   LS.set('sheet', S.sheet.id);
 }
 function queueSheetSave() {
@@ -1500,7 +1540,7 @@ const A = {
   async copyLink() { const i = $('#invLink'); try { await navigator.clipboard.writeText(i.value); toast(t('copied')); } catch (e) { i.select(); toast(t('copyFail'), { bad: true }); } },
   closeDrawer() { closeDrawer(); },
   sources(el) { openSources(el.dataset.code); },
-  useMin(el) { const r = S.rows.find(x => x.id === el.dataset.r); if (!r) return; r.aval = Number(el.dataset.v); const inp = $(`tr[data-row="${r.id}"] input[data-k="aval"]`); if (inp) inp.value = r.aval; updateRowDom(r.id); persist(); },
+  useMin(el) { const r = S.rows.find(x => x.id === el.dataset.r); if (!r) return; r.aval = Number(el.dataset.v); const inp = $(`[data-row="${r.id}"] input[data-k="aval"]`); if (inp) inp.value = r.aval; updateRowDom(r.id); persist(); },
   pick(el, e) { if (e.target.closest('[data-a="clearImg"]')) return; $('#fimg').click(); },
   clearImg(el, e) { e.stopPropagation(); Object.assign(S.finder, { img: '', imgName: '', thumb: '' }); render(); },
   sample(el) { const s = D.samples.find(x => x.key === el.dataset.v); Object.assign(S.finder, { desc: L(s.desc), mat: L(s.mat), use: L(s.use), err: '' }); render(); runFind(); },
@@ -1545,17 +1585,31 @@ const A = {
       if (S.finder.thumb) extra.img = S.finder.thumb;
     }
     const row = newRow(code, extra);
-    S.rows.push(row); S.sel = row.id; go('costing'); persist();
+    S.rows.push(row); openRow(row.id); go('costing'); persist();
     toast(t('addedRow') + ' ' + code);
-    setTimeout(() => { const tr = $(`tr[data-row="${row.id}"]`); if (tr) { tr.scrollIntoView({ block: 'center', behavior: 'smooth' }); const n = $('input[data-k="qty"]', tr); if (n) n.focus({ preventScroll: true }); } }, 80);
+    setTimeout(() => { const tr = $(`[data-row="${row.id}"]`); if (tr) { tr.scrollIntoView({ block: 'start', behavior: 'smooth' }); const n = $('input[data-k="qty"]', tr); if (n) n.focus({ preventScroll: true }); } }, 80);
   },
   newCosting() { /* the link opens the sheet */ },
   addRow() {
     pickCode(t('addRow'), code => {
       const row = newRow(code, { name: '', img: 'box', cands: [code] });
-      S.rows.push(row); S.sel = row.id; render();
-      const tr = $(`tr[data-row="${row.id}"]`); if (tr) { tr.scrollIntoView({ block: 'center' }); $('input[data-k="name"]', tr).focus(); }
+      S.rows.push(row); openRow(row.id); render();
+      const el2 = $(`[data-row="${row.id}"]`); if (el2) { el2.scrollIntoView({ block: 'start' }); $('input[data-k="name"]', el2).focus({ preventScroll: true }); }
     });
+  },
+  rowOpen(el) {
+    const id = el.dataset.r, r = S.rows.find(x => x.id === id);
+    if (isOpen(r)) S.shut = true; else openRow(id);
+    paintList(); showRow(id);
+    const b = $(`[data-row="${id}"] .prod-t`); if (b) b.focus({ preventScroll: true });
+  },
+  setTerm(el) {
+    const r = S.rows.find(x => x.id === el.dataset.r); r.term = el.dataset.v;
+    // a field that this term does not use must not hold the product back
+    if (r.term !== 'FOB' && !(r.freight >= 0)) r.freight = 0;
+    if (r.term === 'CIF' && !(r.ins >= 0)) r.ins = 0;
+    ['freight', 'ins'].forEach(k => { $(`[data-row="${r.id}"] [data-k="${k}"]`).value = numVal(r[k]); });
+    updateRowDom(r.id); persist();
   },
   setRates(el) { ratesModal(el.dataset.code); },
   async clearRates(el) {
@@ -1563,7 +1617,7 @@ const A = {
     try { await API.del('/rates/' + encodeURIComponent(code)); OWN.delete(code); closeModal(); render(); toast(t('ratesCleared')); } catch (e) { toast(errMsg(e), { bad: true }); }
   },
   codePick(el) { const fn = PICK; PICK = null; closeModal(); if (fn) fn(el.dataset.code); },
-  rowDup(el) { const i = S.rows.findIndex(r => r.id === el.dataset.r); const c = clone(S.rows[i]); NUMK.forEach(k => { if (c[k] === null) c[k] = NaN; }); c.id = 'r' + Date.now().toString(36) + Math.floor(Math.random() * 1e3); c.name = c.name + ' (copy)'; S.rows.splice(i + 1, 0, c); S.sel = c.id; render(); toast(t('rowDuplicated')); },
+  rowDup(el) { const i = S.rows.findIndex(r => r.id === el.dataset.r); const c = clone(S.rows[i]); NUMK.forEach(k => { if (c[k] === null) c[k] = NaN; }); c.id = 'r' + Date.now().toString(36) + Math.floor(Math.random() * 1e3); c.name = c.name + ' (copy)'; S.rows.splice(i + 1, 0, c); openRow(c.id); render(); showRow(c.id); toast(t('rowDuplicated')); },
   costAdd() { setCosts(c => c.items.push({ name: '', amt: null })); $('#impc').innerHTML = importCosts(); $$('[data-costname]').pop().focus(); persist(); },
   costDel(el) { setCosts(c => c.items.splice(+el.dataset.i, 1)); $('#impc').innerHTML = importCosts(); paintTotals(); persist(); },
   lcAuto() { const v = r2(totals().cifB * S.settings.lcPct / 100); setCosts(c => { c.lc = v; }); $('#impc').innerHTML = importCosts(); paintTotals(); persist(); },
@@ -1575,7 +1629,6 @@ const A = {
   rowUp(el) { const i = S.rows.findIndex(r => r.id === el.dataset.r); if (i > 0) { [S.rows[i - 1], S.rows[i]] = [S.rows[i], S.rows[i - 1]]; render(); } },
   rowDown(el) { const i = S.rows.findIndex(r => r.id === el.dataset.r); if (i < S.rows.length - 1) { [S.rows[i + 1], S.rows[i]] = [S.rows[i], S.rows[i + 1]]; render(); } },
   rowImg(el) { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/png,image/jpeg,image/webp'; inp.addEventListener('change', () => handleImage(inp.files[0], async url => { const r = S.rows.find(x => x.id === el.dataset.r); if (!r) return; r.img = await makeThumb(url, 160); el.innerHTML = thumb(r.img); persist(); }, { noSvg: true })); inp.click(); },
-  applyRate(el) { const k = el.dataset.v, v = parseFloat($('#all' + k).value); if (!(v > 0)) { toast(t('rateInvalid'), { bad: true }); return; } S.rows.forEach(r => { r[k] = v; }); render(); persist(); toast(t('rateApplied')); },
   switchCode(el) { const r = S.rows.find(x => x.id === el.dataset.r); r.code = el.dataset.code; const sel = $(`select[data-r="${r.id}"][data-k="code"]`); if (sel) sel.value = r.code; updateRowDom(r.id); persist(); toast(t('codeSwitched') + ' ' + r.code); },
   retrySave() { saveSheet(); },
   async newSheet() {
@@ -1947,6 +2000,18 @@ function ratesModal(code) {
       <div class="row"><button class="btn pri" type="submit" id="rtbtn">${t('saveRates')}</button>${ln.own ? `<button type="button" class="btn ghost" data-a="clearRates" data-code="${esc(code)}">${t('clearRates')}</button>` : ''}</div></form>`);
 }
 
+/* Enter moves to the next box, and from a product's last box to the next product */
+function nextField(el) {
+  const card = el.closest('[data-row]');
+  const usable = x => !x.disabled && x.offsetParent;
+  const all = $$('input', card || $('#cost')).filter(usable), n = all[all.indexOf(el) + 1];
+  if (n) { n.focus(); return; }
+  if (!card) { el.blur(); return; }
+  const next = S.rows[S.rows.findIndex(r => r.id === card.dataset.row) + 1];
+  if (next) { openRow(next.id); paintList(); showRow(next.id); $(`[data-row="${next.id}"] [data-k="name"]`).focus({ preventScroll: true }); }
+  else { const c = $('#impc input'); if (c) c.focus(); }
+}
+
 /* ---------- events ---------- */
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-a]');
@@ -1960,12 +2025,13 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { closeModal(); closeDrawer(); document.body.classList.remove('nav-open'); const p = $('#upop'); if (p) p.hidden = true; }
+  if (e.key === 'Enter' && !e.isComposing && e.target.tagName === 'INPUT' && e.target.closest('#cost')) { e.preventDefault(); nextField(e.target); }
   if ((e.key === 'Enter' || e.key === ' ') && e.target.id === 'drop') { e.preventDefault(); $('#fimg').click(); }
 });
 document.addEventListener('submit', e => { const f = e.target.closest('[data-form]'); if (!f) return; e.preventDefault(); F[f.dataset.form](f); });
 document.addEventListener('focusin', e => {
-  const tr = e.target.closest('tr[data-row]');
-  if (tr && S.sel !== tr.dataset.row) { S.sel = tr.dataset.row; $$('tr[data-row]').forEach(x => x.classList.toggle('sel', x === tr)); updateSide(); }
+  // typing replaces the number that is there
+  if (e.target.type === 'number' && e.target.closest('#cost')) e.target.select();
 });
 let dbT;
 document.addEventListener('input', e => {
@@ -1974,7 +2040,13 @@ document.addEventListener('input', e => {
     const r = S.rows.find(x => x.id === el.dataset.r); if (!r) return;
     const k = el.dataset.k;
     if (k === 'name') r.name = el.value; else if (el.type === 'number') r[k] = el.value === '' ? NaN : parseFloat(el.value);
+    if (k === 'rate' || k === 'arate') syncRates(el);
     updateRowDom(r.id); persist(); return;
+  }
+  if (el.dataset.allrate) {
+    const v = parseFloat(el.value); el.classList.toggle('err', !(v > 0));
+    if (v > 0) setAllRates(el.dataset.allrate, v, el);
+    return;
   }
   if (el.dataset.cost || el.dataset.costamt || el.dataset.costname) {
     const n = el.value === '' ? null : parseFloat(el.value);
