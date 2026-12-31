@@ -86,6 +86,13 @@ test('there is always something to compare: close codes are set apart, never off
   assert.ok(near.avoid.every(a => a.near && a.title[0]));
 });
 
+test('a guess of the AI does not take a checked code away', () => {
+  const g = guideFor('steel almirah'), fit = { code: '9403.20.90', conf: 90, verdict: 'fits', info: {} };
+  const codes = avoid => withGuide({ candidates: [fit], avoid }, g).candidates.map(c => c.code);
+  assert.ok(codes([{ code: '9403.10.00', open: true }]).includes('9403.10.00'));
+  assert.ok(!codes([{ code: '9403.10.00' }]).includes('9403.10.00'));
+});
+
 test('LLDPE lists both codes it can fall under', () => {
   assert.deepEqual(guideFor('LLDPE granules').filter(c => !c.other).map(c => c.code), ['3901.10.00', '3901.40.00']);
   assert.equal(guideFor('LDPE')[0].code, '3901.10.00');

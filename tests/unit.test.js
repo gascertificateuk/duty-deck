@@ -40,6 +40,15 @@ test('cleanResult drops bad codes, sorts by fit, sets wrong codes apart', () => 
   assert.equal(cleanResult(null).status, 'need_more_info');
 });
 
+test('a code ruled out on a guess is shown with its condition, not as wrong', () => {
+  const no = (code, basis, cond_en) => ({ code, verdict: 'no', basis, confidence: 20, cond_en, why_en: 'Usually for homes' });
+  const r = cleanResult({ status: 'ok', candidates: [{ code: '9403.20.90', verdict: 'fits', basis: 'assumed', confidence: 90 },
+    no('9403.10.00', 'assumed', 'It is used in offices'), no('7326.90.90', 'nature', 'x'), no('9403.99.00', 'assumed', '')] });
+  assert.deepEqual(r.candidates.map(c => [c.code, c.verdict, c.cond[0]]), [['9403.20.90', 'fits', ''], ['9403.10.00', 'if', 'It is used in offices']]);
+  assert.equal(r.candidates[1].info.why[0], '');
+  assert.deepEqual(r.avoid.map(a => [a.code, !!a.open]), [['7326.90.90', false], ['9403.99.00', true]]);
+});
+
 test('routePath reads the Vercel rewrite and direct paths', () => {
   assert.deepEqual(routePath({ url: '/api/main?route=team/abc/resend&x=1' }).path, '/team/abc/resend');
   assert.equal(routePath({ url: '/api/main?route=auth/invite&t=tok' }).query.get('t'), 'tok');
