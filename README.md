@@ -34,7 +34,8 @@ Note on the Gemini free tier: Google may use free-tier prompts to improve its pr
 1. The AI first says what the goods are (from the words and up to 3 photos), then chooses only from codes that exist in the loaded tariff. Each code is "fits" or "only if", with the condition that must be true.
 2. `lib/hs-guide.js` is a hand-checked list of about 65 common products with their codes and conditions. It joins the answer only when the AI agrees on the product, and leaves out what the AI ruled out.
 3. The "Lowest tax" mark compares only codes for the same goods. It never adds a code. With equal tax rates the lower average assessed value is marked instead.
-4. When a model is slow the next one starts beside it. Without AI, the checked list and the word search answer.
+4. There are always at least 3 codes to compare when the heading has them. Close codes that do not apply are in their own group, without "Use in costing".
+5. When a model is slow the next one starts beside it. Without AI, the checked list and the word search answer.
 
 ## HS codes and tariff data
 

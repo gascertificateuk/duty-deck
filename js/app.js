@@ -514,51 +514,71 @@ function costNote(code, first) {
   const out = [];
   if (d) out.push(`<span class="${d < 0 ? 'dn' : 'up'}">${t(d < 0 ? 'fx_less' : 'fx_more').replace('{n}', String(Math.abs(d)))}</span>${diff.length ? ' ' + esc(diff.join(', ')) : ''}`);
   else out.push(t('fx_sameTax'));
-  if (va && vb && Math.abs(va - vb) / vb > 0.05) out.push(`<span class="${va < vb ? 'dn' : 'up'}">${t(va < vb ? 'fx_valLess' : 'fx_valMore')}</span>`);
+  if (va && vb && Math.abs(va - vb) / vb > 0.05) out.push(`<span class="${va < vb ? 'dn' : 'up'}">${t(va < vb ? 'fx_valLess' : 'fx_valMore')}</span> ${perKg(va)} (${perKg(vb)})`);
   const ma = minValues(code).length, mb = minValues(first).length;
   if (mb && !ma) out.push(t('fx_noMinHere')); else if (ma && !mb) out.push(t('fx_minHere'));
-  return `<div class="hc-vs small"><b>${t('fx_vs')} <span class="code">${esc(first)}</span>:</b> ${out.join(' · ')}</div>`;
+  return `<span class="hc-vs">${t('fx_vs')} <span class="code">${esc(first)}</span>: ${out.join(' · ')}</span>`;
 }
+/* One code: a line to compare at a glance, and its full note when opened. */
 function resultRow(c, x) {
-  const code = c.code, ln = line(code), inf = c.info, tax = taxOf(code), sv = isSaved(code), cond = condText(c);
-  const own = ln && ln.src === 'tariff' ? shortDesc(code) : '';
-  const title = L(c.title || ['', '']) && !(ln && ln.d.includes(L(c.title))) ? L(c.title) : own || (ln ? L(ln.d) : '');
-  const near = (TAR.bySub.get(subOf(code)) || []).map(l => l.code).filter(n => n !== code).slice(0, 12);
-  const a = assessedOf(code), av = a && (a.c || a.b), min = minRange(code), why = inf && L(inf.why);
-  const fits = c.verdict === 'fits', dparts = tax ? shipmentParts(100, code, 100, 0, k => { const l = line(k); return Object.assign({}, l, { r: l.r.map(v => (v === null ? 0 : v)) }); }).parts.filter(p => p.k !== 'goods') : [];
-  const more = inf || tax;
-  return `<article class="card hc ${x.best ? 'best' : ''} ${x.low ? 'low' : ''}" data-hc="${esc(code)}">
-    <div class="hc-h"><div class="hc-id"><div class="hc-b"><b class="code">${esc(code)}</b>${x.best ? `<span class="badge navy">${t('bestMatch')}</span>` : ''}${x.low ? `<span class="badge ok">${t('fx_lowest')}</span>` : ''}${x.lowVal ? `<span class="badge ok">${t('fx_lowVal')}</span>` : ''}${ln && ln.own ? `<span class="badge or">${t('yourRates')}</span>` : ''}</div>
-      <div class="hc-t">${esc(title)}</div>${own && own !== title ? `<div class="small muted hc-o">${esc(own)}</div>` : ''}</div>
-      <div class="hc-tax"><b class="num">${taxText(tax)}</b><span class="small muted">${t('fx_totalTax')}</span></div></div>
-    ${tax ? `<div class="hc-bar" style="width:${Math.max(4, tax.tti / x.max * 100).toFixed(1)}%">${stackBar(dparts, dparts.reduce((q, p) => q + p.v, 0) || 1)}</div>` : ''}
-    ${!fits && cond ? `<div class="hc-if">${I('info')}<span><b>${t('fx_onlyIf')}</b> ${esc(cond)}</span></div>` : ''}
-    ${fits && why ? `<div class="hc-if ok">${I('check')}<span><b>${t('fx_why')}</b> ${esc(why)}</span></div>` : fits && cond ? `<div class="hc-if ok">${I('check')}<span>${esc(cond)}</span></div>` : ''}
-    ${code.length === 7 ? `<div class="disc">${I('info')}<div>${near.length ? `${t('pickLine')}<div style="margin-top:8px">${nearChips(near)}</div>` : t('lastTwo') + ` <a href="${D.SRC.tariff}" target="_blank" rel="noopener">${t('openNbr')}</a>`}</div></div>` : ''}
-    ${av || min || typeof c.conf === 'number' ? `<div class="hc-f">${av ? `<div><span>${t(a.c ? 'fx_avg' : 'assessedAvgBond')}</span><b class="num">${perKg(av[0])}/kg</b></div>` : ''}${min ? `<div><span>${t('minValue')}</span><b class="num">${esc(min)}</b></div>` : ''}${typeof c.conf === 'number' ? `<div><span>${t('confidence')}</span><b class="num">${c.conf}%</b></div>` : ''}</div>` : ''}
-    ${x.first ? costNote(code, x.first) : ''}
-    ${ln && !hasRates(ln.r) ? `<div class="needr"><span class="small">${t('ratesMissing')}</span><button class="btn sec sm" data-a="setRates" data-code="${esc(code)}">${t('setRates')}</button></div>` : ''}
-    ${more ? `<details class="hc-d" ${x.best ? 'data-best' : ''}><summary>${t('fx_details')}</summary><div class="hc-g">
-      ${ln ? `<div>${dutyTable(ln.r)}</div>` : ''}
-      <div class="hc-n">${!fits && why ? `<div><b>${t('fx_why')}</b> ${esc(why)}</div>` : ''}${fits && cond ? `<div><b>${t('fx_mustBe')}</b> ${esc(cond)}</div>` : ''}
-        ${inf && inf.steps && inf.steps.length ? `<div><b>${t('toFallUnder')}</b><ul class="docs">${inf.steps.map(q => `<li>${esc(L(q))}</li>`).join('')}</ul></div>` : ''}
-        ${inf && inf.docs && inf.docs.length ? `<div><b>${t('docsNeeded')}:</b> ${esc(inf.docs.map(L).join(', '))}</div>` : ''}
-        ${inf && inf.mistake && L(inf.mistake) ? `<div><b>${t('commonMistake')}:</b> ${esc(L(inf.mistake))}</div>` : ''}
-        ${inf && inf.note && L(inf.note) ? `<div class="muted">${esc(L(inf.note))}</div>` : ''}</div></div></details>` : ''}
-    <div class="hc-a">${ln ? `<button class="btn ${x.best ? 'pri' : 'sec'} sm" data-a="useCode" data-code="${esc(code)}">${I('calc')} ${t('useInCosting')}</button>` : ''}
-      <button class="btn ghost sm" data-a="save" data-code="${esc(code)}" aria-pressed="${sv}">${I(sv ? 'saved' : 'save')} ${sv ? t('saved') : t('save')}</button>
-      <button class="btn ghost sm" data-a="sources" data-code="${esc(code)}">${I('book')} ${t('sources')}</button>${c.checked ? `<span class="small muted hc-c" title="${esc(t('fx_checkedP'))}">${I('shield')} ${t('fx_checked')}</span>` : ''}</div>
+  const code = c.code, ln = line(code), inf = c.info || {}, tax = taxOf(code), sv = isSaved(code), cond = condText(c), no = x.kind === 'no';
+  const own = ln && ln.src === 'tariff' ? shortDesc(code) : '', given = L(c.title || ['', '']);
+  const title = !no && given && !(ln && ln.d.includes(given)) ? given : own || (ln ? L(ln.d) : given);
+  const a = assessedOf(code), av = a && (a.c || a.b), min = minRange(code), why = LE(inf.why || c.why), diff = LE(inf.diff);
+  const sub = no ? why || t('fx_nearP') : x.kind === 'fit' ? cond : cond ? `${t('fx_onlyIf')} ${cond}` : '';
+  const open = x.open.has(code), id = 'hd' + code.replace(/\./g, '');
+  const part = (k, html) => (html ? `<div class="nt"><dt>${t(k)}</dt><dd>${html}</dd></div>` : '');
+  const list = l => (l && l.length ? `<ul>${l.map(q => `<li>${esc(LE(q))}</li>`).join('')}</ul>` : '');
+  const near = code.length === 7 ? (TAR.bySub.get(subOf(code)) || []).map(l => l.code).slice(0, 12) : [];
+  const official = ln ? L(ln.d) : '';
+  return `<article class="rr k-${x.kind} ${x.best ? 'best' : ''} ${x.low ? 'low' : ''}" data-hc="${esc(code)}">
+    <button type="button" class="rr-h" data-a="fopen" data-code="${esc(code)}" aria-expanded="${open}" aria-controls="${id}">
+      <span class="rr-c"><b class="code">${esc(code)}</b>${x.best ? `<span class="badge navy">${t('bestMatch')}</span>` : ''}${x.low ? `<span class="badge ok">${t('fx_lowest')}</span>` : ''}${x.lowVal ? `<span class="badge ok">${t('fx_lowVal')}</span>` : ''}</span>
+      <span class="rr-t"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</span>
+      <span class="rr-x"><b class="num">${taxText(tax)}</b>${tax ? `<i class="rr-bar"><i style="width:${Math.max(3, tax.tti / x.max * 100).toFixed(1)}%"></i></i>` : ''}</span>
+      <span class="rr-v num"><small>${t('fx_avg')}</small>${av ? perKg(av[0]) + '/kg' : '—'}</span>
+      <span class="rr-i">${I('down')}</span></button>
+    <div class="rr-d" id="${id}" ${open ? '' : 'hidden'}>
+      <dl class="rr-n">
+        ${part(no ? 'fx_whyNot' : 'fx_why', esc(why || (no ? t('fx_nearP') : '')))}
+        ${no ? '' : part('fx_mustBe', esc(cond))}
+        ${part('fx_diff', esc(diff))}
+        ${part('fx_line', official ? `<span class="muted">${esc(official)}</span>` : '')}
+        ${!no && x.ref && x.ref !== code ? part('fx_cost', costNote(code, x.ref)) : ''}
+        ${no ? '' : part('fx_confirm', list(inf.steps) || (cond ? esc(t('fx_confirmP')) : ''))}
+        ${part('docsNeeded', inf.docs && inf.docs.length ? esc(inf.docs.map(LE).join(', ')) : '')}
+        ${part('commonMistake', esc(LE(inf.mistake)))}
+        ${part('fx_rule', esc(LE(inf.note)))}
+      </dl>
+      <div class="rr-s">
+        ${ln ? `<div class="tx">${TAXES.map((k, i) => `<div title="${esc(t('d_' + k))}"><span>${k}</span><b class="num">${ln.r[i] === null ? '—' : ln.r[i] + '%'}</b></div>`).join('')}<div class="tt"><span>${t('fx_totalTax')}</span><b class="num">${taxText(tax)}</b></div></div>` : ''}
+        ${ln && !hasRates(ln.r) ? `<div class="small muted">${t('ratesMissing')} <button class="linkb" data-a="setRates" data-code="${esc(code)}">${t('setRates')}</button></div>` : ''}
+        <dl class="vals">${av && !a.c ? `<div><dt>${t('assessedAvgBond')}</dt><dd class="num">${perKg(av[0])}/kg</dd></div>` : ''}${min ? `<div><dt>${t('minValue')}</dt><dd class="num">${esc(min)}</dd></div>` : ''}${typeof c.conf === 'number' ? `<div><dt>${t('confidence')}</dt><dd class="num">${c.conf}%</dd></div>` : ''}${ln && ln.own ? `<div><dt>${t('yourRates')}</dt><dd>${I('check')}</dd></div>` : ''}</dl>
+        ${code.length === 7 ? `<div class="small">${near.length ? `${t('pickLine')}<div style="margin-top:8px">${nearChips(near)}</div>` : t('lastTwo') + ` <a href="${D.SRC.tariff}" target="_blank" rel="noopener">${t('openNbr')}</a>`}</div>` : ''}
+        <div class="rr-a">${ln && !no ? `<button class="btn ${x.kind === 'fit' ? 'pri' : 'sec'} sm" data-a="useCode" data-code="${esc(code)}">${I('calc')} ${t('useInCosting')}</button>` : ''}
+          ${no ? '' : `<button class="btn ghost sm" data-a="save" data-code="${esc(code)}" aria-pressed="${sv}">${I(sv ? 'saved' : 'save')} ${sv ? t('saved') : t('save')}</button>`}
+          <button class="btn ghost sm" data-a="sources" data-code="${esc(code)}">${I('book')} ${t('sources')}</button></div>
+        ${c.checked ? `<span class="small muted hc-c" title="${esc(t('fx_checkedP'))}">${I('shield')} ${t('fx_checked')}</span>` : ''}
+      </div></div>
   </article>`;
 }
-/* the list, in one or two groups */
-function resultList(cands, sort) {
-  const low = lowestTax(cands), lowV = low ? null : lowestValue(cands), max = Math.max(1, ...cands.map(c => { const x = taxOf(c.code); return x ? x.tti : 0; }));
-  const fit = cands.filter(c => c.verdict === 'fits'), first = cands[0].code, sure = fit.length > 0;
-  const row = c => resultRow(c, { best: sure && c.code === fit[0].code, low: c.code === low, lowVal: c.code === lowV, max, first });
-  if (sort === 'tax') return `<div class="hcs">${cands.slice().sort((a, b) => !!a.other - !!b.other || (taxOf(a.code) || { rank: 1e9 }).rank - (taxOf(b.code) || { rank: 1e9 }).rank).map(row).join('')}</div>`;
-  const rest = cands.filter(c => c.verdict !== 'fits'), conds = rest.some(c => condText(c));
-  return `${fit.length ? `<div class="hcs">${fit.map(row).join('')}</div>` : ''}
-    ${rest.length ? `${conds ? `<div class="hg-h"><h3>${t(fit.length ? 'fx_ifH' : 'fx_pickH')}</h3><p class="small muted">${t(fit.length ? 'fx_ifP' : 'fx_pickP')}</p></div>` : ''}<div class="hcs">${rest.map(row).join('')}</div>` : ''}`;
+/* All codes in one table: what fits, what fits on a condition, and the close codes
+   that do not apply, which can be compared but not used. */
+function resultList(cands, sort, avoid = []) {
+  const f = S.finder, low = lowestTax(cands), lowV = low ? null : lowestValue(cands);
+  const max = Math.max(1, ...cands.concat(avoid).map(c => { const x = taxOf(c.code); return x ? x.tti : 0; }));
+  const fit = cands.filter(c => c.verdict === 'fits'), rest = cands.filter(c => c.verdict !== 'fits'), first = cands[0].code;
+  // the first code is set against the next one, all others against the first
+  const next = (cands[1] || avoid[0] || {}).code, open = f.open || new Set([first]);
+  const row = kind => c => resultRow(c, { kind, best: fit.length > 0 && c === fit[0], low: c.code === low, lowVal: c.code === lowV, max, open, ref: c.code === first ? next : first });
+  const kindOf = c => (c.verdict === 'fits' ? 'fit' : 'if');
+  const band = (k, p, cls) => `<div class="rb ${cls}"><b>${t(k)}</b><span>${t(p)}</span></div>`;
+  const plain = !rest.some(c => condText(c)); // a typed code, or word matches: nothing to sort into groups
+  const rank = c => (taxOf(c.code) || { rank: 1e9 }).rank;
+  const main = sort === 'tax' ? cands.slice().sort((a, b) => !!a.other - !!b.other || rank(a) - rank(b)).map(c => row(kindOf(c))(c)).join('')
+    : `${fit.length ? band('fx_fitH', 'fx_fitP', 'b-fit') + fit.map(row('fit')).join('') : ''}${rest.length ? (plain ? '' : band(fit.length ? 'fx_ifH' : 'fx_pickH', fit.length ? 'fx_ifP' : 'fx_pickP', 'b-if')) + rest.map(row('if')).join('') : ''}`;
+  return `<section class="card rt"><div class="rh" aria-hidden="true"><span>${t('fx_colCode')}</span><span>${t('fx_colWhat')}</span><span>${t('fx_totalTax')}</span><span>${t('fx_avg')}</span><span></span></div>
+    ${main}${avoid.length ? band('fx_nearH', 'fx_nearHP', 'b-no') + avoid.map(row('no')).join('') : ''}</section>`;
 }
 
 /* ---------- views ---------- */
@@ -868,7 +888,7 @@ V.finder = () => {
   if (!S.recent) ensure('recent', async () => { S.recent = (await API.get('/hs/recent')).searches; });
   const rec = (S.recent || []).filter((r, i, all) => L(r.product || ['', '']) && all.findIndex(q => L(q.product || ['', '']) === L(r.product)) === i).slice(0, 5);
   return pageHead(t('nav_finder'), t('finderSub')) + `
-  <section class="card fs" id="drop">
+  <section class="card fs ${f.status === 'done' ? 'slim' : ''}" id="drop">
     <label class="sr" for="fdesc">${t('describe')}</label>
     <textarea id="fdesc" data-in="fdesc" rows="2" placeholder="${t('fx_ph')}">${esc(f.desc)}</textarea>
     <div class="fs-p">${f.imgs.map((m, i) => `<div class="fs-i"><img src="${esc(m.url)}" alt="${t('uploaded')} ${i + 1}"><button type="button" data-a="clearImg" data-i="${i}" aria-label="${t('removeImg')}">${I('x')}</button></div>`).join('')}
@@ -905,7 +925,7 @@ function finderResults() {
   const f = S.finder;
   if (f.status === 'idle') return '';
   if (f.status === 'loading') return `<section class="card fload" aria-live="polite"><span class="spin" aria-hidden="true"></span><div><b>${t(f.step > 1 ? 'load2' : f.imgs.length ? 'fx_loadPhoto' : 'load1')}</b><div class="small muted">${t(f.quick ? 'fx_quickP' : 'fx_wait')}</div></div></section>
-    ${f.quick ? `<div class="isquick">${resultList(f.quick, 'fit')}</div>` : '<div class="hcs"><div class="sk" style="height:150px"></div><div class="sk" style="height:150px"></div></div>'}`;
+    ${f.quick ? `<div class="isquick">${resultList(f.quick, 'fit', f.quickNear)}</div>` : '<div class="hcs"><div class="sk" style="height:150px"></div><div class="sk" style="height:150px"></div></div>'}`;
   if (f.status === 'error') return `<section class="card empty">${I('alert')}<h3>${t('errH')}</h3><p>${esc(f.err)}</p><button class="btn sec" data-a="find">${t('retry')}</button></section>`;
   const res = f.result;
   if (!res) return '';
@@ -919,9 +939,8 @@ function finderResults() {
     <div class="fr-h"><div><h2>${esc(L(res.product) || f.desc)}</h2><p class="small muted">${cs.length} ${t('possibleCodes')}${f.facts ? ' · ' + esc(f.facts) : ''}</p></div>
       ${cs.length > 1 ? `<div class="row"><div class="seg" role="group" aria-label="${t('fx_sort')}">${[['fit', 'fx_byFit'], ['tax', 'fx_byTax']].map(([k, l]) => `<button type="button" data-a="fsort" data-v="${k}" class="${f.sort === k ? 'on' : ''}" aria-pressed="${f.sort === k}">${t(l)}</button>`).join('')}</div>${comparable > 1 ? `<button class="btn ghost sm" data-a="compareSet">${I('scale')} ${t('compareThese')}</button>` : ''}</div>` : ''}</div>
     ${how}${save}
+    ${resultList(cs, f.sort, res.avoid || [])}
     ${res.mode === 'ai' ? askBox(res) : ''}
-    ${resultList(cs, f.sort)}
-    ${res.avoid && res.avoid.length ? `<section class="avoid"><h3>${t('fx_avoidH')}</h3>${res.avoid.map(a => `<div><b class="code">${esc(a.code)}</b> <span>${esc(L(a.why) || L(a.title))}</span></div>`).join('')}</section>` : ''}
     <p class="small muted fnote">${t('fx_note')} ${rateNote()}</p>`;
 }
 
@@ -1481,7 +1500,7 @@ async function runFind() {
   const stop = k => { f.err = t(k); const e = $('#ferr2'); if (e) e.textContent = f.err; if (box0) { box0.classList.add('err'); box0.focus(); } };
   if (!f.imgs.length && f.desc.trim().length < 2) return stop('needInput');
   if (!S.features.ai && f.desc.trim().length < 2) return stop('photoNeedsAi');
-  f.err = ''; f.status = 'loading'; f.step = 1; f.result = null; f.quick = null; f.ans = {}; f.sort = 'fit';
+  f.err = ''; f.status = 'loading'; f.step = 1; f.result = null; f.quick = null; f.ans = {}; f.sort = 'fit'; f.open = null;
   const seq = ++findSeq;
   const paint = () => { const box = $('#fres'); if (box && route() === 'finder') box.innerHTML = finderResults(); const b = $('[data-a="find"]'); if (b) b.disabled = f.status === 'loading'; };
   paint();
@@ -1489,7 +1508,7 @@ async function runFind() {
   const t2 = setTimeout(() => { if (seq === findSeq && f.status === 'loading') { f.step = 2; paint(); } }, 4000);
   const what = { desc: f.desc.trim(), material: f.mat.trim(), use: f.use.trim(), facts: f.facts || undefined, origin: f.origin };
   // the checked list and the word search answer at once, while the AI is still reading
-  if (S.features.ai && what.desc.length > 1) API.post('/hs/find', { ...what, quick: true }).then(q => { if (seq === findSeq && f.status === 'loading' && q.candidates.length) { f.quick = q.candidates; paint(); } }).catch(() => { /* the full search reports any trouble */ });
+  if (S.features.ai && what.desc.length > 1) API.post('/hs/find', { ...what, quick: true }).then(q => { if (seq === findSeq && f.status === 'loading' && q.candidates.length) { f.quick = q.candidates; f.quickNear = q.avoid || []; paint(); } }).catch(() => { /* the full search reports any trouble */ });
   try {
     const res = await API.post('/hs/find', { ...what, images: f.imgs.length ? f.imgs.map(m => m.url) : undefined, thumb: f.thumb || undefined });
     if (seq !== findSeq) return;
@@ -1709,7 +1728,12 @@ const A = {
   pick() { $('#fimg').click(); },
   async clearImg(el) { const f = S.finder; f.imgs.splice(Number(el.dataset.i), 1); f.facts = ''; f.thumb = f.imgs.length ? await makeThumb(f.imgs[0].url) : ''; render(); },
   fsort(el) { S.finder.sort = el.dataset.v; const b = $('#fres'); b.innerHTML = finderResults(); const n = $(`[data-a="fsort"][data-v="${el.dataset.v}"]`); if (n) n.focus({ preventScroll: true }); },
-  toCode(el) { const c = $(`[data-hc="${el.dataset.code}"]`); if (c) { c.scrollIntoView({ behavior: 'smooth', block: 'center' }); c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 1600); } },
+  fopen(el) {
+    const f = S.finder, code = el.dataset.code, d = el.nextElementSibling, on = d.hidden;
+    if (!f.open) f.open = new Set($$('.rr-h[aria-expanded="true"]').map(b => b.dataset.code));
+    f.open[on ? 'add' : 'delete'](code); d.hidden = !on; el.setAttribute('aria-expanded', on);
+  },
+  toCode(el) { const h = $(`.rr-h[data-code="${el.dataset.code}"]`); if (h && h.getAttribute('aria-expanded') === 'false') A.fopen(h); const c = $(`[data-hc="${el.dataset.code}"]`); if (c) { c.scrollIntoView({ behavior: 'smooth', block: 'center' }); c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 1600); } },
   answer(el) { const f = S.finder, q = Number(el.dataset.q), k = Number(el.dataset.k); f.ans[q] = f.ans[q] === k ? undefined : k; $$(`[data-a="answer"][data-q="${q}"]`).forEach(b => { const on = Number(b.dataset.k) === f.ans[q]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); },
   sample(el) { const s = D.samples.find(x => x.key === el.dataset.v); S.finder = Object.assign(blankFinder(), { desc: L(s.desc), mat: L(s.mat), use: L(s.use) }); render(); runFind(); },
   clearFinder() { findSeq++; S.finder = blankFinder(); render(); },
@@ -2288,7 +2312,10 @@ document.addEventListener('paste', e => {
   const fs = Array.from((e.clipboardData && e.clipboardData.files) || []).filter(f => /^image\//.test(f.type));
   if (fs.length && route() === 'finder') { e.preventDefault(); finderImages(fs); }
 });
-window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => {
+  // a new version went live while this page was open; never at the cost of unsaved work
+  if (API.stale && ['saved', undefined].includes(S.sheet.status) && !invDirty()) { location.reload(); return; }
+  render(); window.scrollTo(0, 0); });
 window.addEventListener('resize', () => fitA4());
 
 /* A long invoice runs over several A4 pages, cut between rows and blocks. */
