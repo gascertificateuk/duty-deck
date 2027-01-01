@@ -519,66 +519,62 @@ function costNote(code, first) {
   if (mb && !ma) out.push(t('fx_noMinHere')); else if (ma && !mb) out.push(t('fx_minHere'));
   return `<span class="hc-vs">${t('fx_vs')} <span class="code">${esc(first)}</span>: ${out.join(' · ')}</span>`;
 }
-/* One code: a line to compare at a glance, and its full note when opened. */
-function resultRow(c, x) {
-  const code = c.code, ln = line(code), inf = c.info || {}, tax = taxOf(code), sv = isSaved(code), cond = condText(c), no = x.kind === 'no';
+const resultKind = (c, near) => (near ? 'no' : c.verdict === 'fits' ? 'fit' : condText(c) ? 'if' : 'maybe');
+const nearText = c => LE((c.info || {}).why || c.why) || t('fx_nearP');
+/* One code as a card. Cards stand side by side with the same rows in the same place. */
+function resultCard(c, x) {
+  const code = c.code, ln = line(code), tax = taxOf(code), sv = isSaved(code), cond = condText(c), kind = x.kind, no = kind === 'no';
   const own = ln && ln.src === 'tariff' ? shortDesc(code) : '', given = L(c.title || ['', '']);
   const title = !no && given && !(ln && ln.d.includes(given)) ? given : own || (ln ? L(ln.d) : given);
-  const a = assessedOf(code), av = a && (a.c || a.b), min = minRange(code), why = LE(inf.why || c.why), diff = LE(inf.diff);
-  const sub = no ? why || t('fx_nearP') : x.kind === 'fit' ? cond : cond ? `${t('fx_onlyIf')} ${cond}` : '';
-  const open = x.open.has(code), id = 'hd' + code.replace(/\./g, '');
-  const part = (k, html) => (html ? `<div class="nt"><dt>${t(k)}</dt><dd>${html}</dd></div>` : '');
-  const list = l => (l && l.length ? `<ul>${l.map(q => `<li>${esc(LE(q))}</li>`).join('')}</ul>` : '');
-  const near = code.length === 7 ? (TAR.bySub.get(subOf(code)) || []).map(l => l.code).slice(0, 12) : [];
-  const official = ln ? L(ln.d) : '';
-  return `<article class="rr k-${x.kind} ${x.best ? 'best' : ''} ${x.low ? 'low' : ''}" data-hc="${esc(code)}">
-    <button type="button" class="rr-h" data-a="fopen" data-code="${esc(code)}" aria-expanded="${open}" aria-controls="${id}">
-      <span class="rr-c"><b class="code">${esc(code)}</b>${x.best ? `<span class="badge navy">${t('bestMatch')}</span>` : ''}${x.low ? `<span class="badge ok">${t('fx_lowest')}</span>` : ''}${x.lowVal ? `<span class="badge ok">${t('fx_lowVal')}</span>` : ''}</span>
-      <span class="rr-t"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</span>
-      <span class="rr-x"><b class="num">${taxText(tax)}</b>${tax ? `<i class="rr-bar"><i style="width:${Math.max(3, tax.tti / x.max * 100).toFixed(1)}%"></i></i>` : ''}</span>
-      <span class="rr-v num"><small>${t('fx_avg')}</small>${av ? perKg(av[0]) + '/kg' : '—'}</span>
-      <span class="rr-i">${I('down')}</span></button>
-    <div class="rr-d" id="${id}" ${open ? '' : 'hidden'}>
-      <dl class="rr-n">
-        ${part(no ? 'fx_whyNot' : 'fx_why', esc(why || (no ? t('fx_nearP') : '')))}
-        ${no ? '' : part('fx_mustBe', esc(cond))}
-        ${part('fx_diff', esc(diff))}
-        ${part('fx_line', official ? `<span class="muted">${esc(official)}</span>` : '')}
-        ${!no && x.ref && x.ref !== code ? part('fx_cost', costNote(code, x.ref)) : ''}
-        ${no ? '' : part('fx_confirm', list(inf.steps) || (cond ? esc(t('fx_confirmP')) : ''))}
-        ${part('docsNeeded', inf.docs && inf.docs.length ? esc(inf.docs.map(LE).join(', ')) : '')}
-        ${part('commonMistake', esc(LE(inf.mistake)))}
-        ${part('fx_rule', esc(LE(inf.note)))}
-      </dl>
-      <div class="rr-s">
-        ${ln ? `<div class="tx">${TAXES.map((k, i) => `<div title="${esc(t('d_' + k))}"><span>${k}</span><b class="num">${ln.r[i] === null ? '—' : ln.r[i] + '%'}</b></div>`).join('')}<div class="tt"><span>${t('fx_totalTax')}</span><b class="num">${taxText(tax)}</b></div></div>` : ''}
-        ${ln && !hasRates(ln.r) ? `<div class="small muted">${t('ratesMissing')} <button class="linkb" data-a="setRates" data-code="${esc(code)}">${t('setRates')}</button></div>` : ''}
-        <dl class="vals">${av && !a.c ? `<div><dt>${t('assessedAvgBond')}</dt><dd class="num">${perKg(av[0])}/kg</dd></div>` : ''}${min ? `<div><dt>${t('minValue')}</dt><dd class="num">${esc(min)}</dd></div>` : ''}${typeof c.conf === 'number' ? `<div><dt>${t('confidence')}</dt><dd class="num">${c.conf}%</dd></div>` : ''}${ln && ln.own ? `<div><dt>${t('yourRates')}</dt><dd>${I('check')}</dd></div>` : ''}</dl>
-        ${code.length === 7 ? `<div class="small">${near.length ? `${t('pickLine')}<div style="margin-top:8px">${nearChips(near)}</div>` : t('lastTwo') + ` <a href="${D.SRC.tariff}" target="_blank" rel="noopener">${t('openNbr')}</a>`}</div>` : ''}
-        <div class="rr-a">${ln && !no ? `<button class="btn ${x.kind === 'fit' ? 'pri' : 'sec'} sm" data-a="useCode" data-code="${esc(code)}">${I('calc')} ${t('useInCosting')}</button>` : ''}
-          ${no ? '' : `<button class="btn ghost sm" data-a="save" data-code="${esc(code)}" aria-pressed="${sv}">${I(sv ? 'saved' : 'save')} ${sv ? t('saved') : t('save')}</button>`}
-          <button class="btn ghost sm" data-a="sources" data-code="${esc(code)}">${I('book')} ${t('sources')}</button></div>
-        ${c.checked ? `<span class="small muted hc-c" title="${esc(t('fx_checkedP'))}">${I('shield')} ${t('fx_checked')}</span>` : ''}
-      </div></div>
+  const a = assessedOf(code), av = a && (a.c || a.b);
+  const pill = { fit: x.best ? 'bestMatch' : 'fx_fits', if: 'fx_ifH', maybe: 'fx_maybe', no: 'fx_notThis' }[kind];
+  return `<article class="card hc k-${kind} ${x.on ? 'on' : ''}" data-hc="${esc(code)}">
+    <div class="hc-p"><span class="pill2">${t(pill)}</span>${x.low ? `<span class="pill2 g">${t('fx_lowest')}</span>` : ''}${x.lowVal ? `<span class="pill2 g">${t('fx_lowVal')}</span>` : ''}</div>
+    <div class="hc-t"><b class="code">${esc(code)}</b><span>${esc(title)}</span></div>
+    <p class="hc-w">${no ? esc(nearText(c)) : cond ? `<b>${t(kind === 'if' ? 'fx_onlyIf' : 'fx_mustBe2')}</b> ${esc(cond)}` : esc(LE((c.info || {}).why))}</p>
+    <div class="hc-m"><div><span>${t('fx_totalTax')}</span><b class="num ${x.low ? 'dn' : ''}">${taxText(tax)}</b></div><div><span>${t('fx_avg')}</span><b class="num">${av ? perKg(av[0]) + '<small>/kg</small>' : '—'}</b></div></div>
+    <div class="hc-x">${ln ? TAXES.map((k, n) => `<div title="${esc(t('d_' + k))}"><span>${k}</span><b class="num">${ln.r[n] === null ? '—' : ln.r[n] + '%'}</b></div>`).join('') : ''}</div>
+    <div class="hc-a">${ln && !no ? `<button class="btn ${kind === 'fit' ? 'pri' : 'sec'} sm" data-a="useCode" data-code="${esc(code)}">${I('calc')} ${t('useInCosting')}</button>` : ''}
+      <button class="btn ${no ? 'sec' : 'ghost'} sm" data-a="fnote" data-code="${esc(code)}" aria-pressed="${x.on}">${t('fx_details')}</button>
+      ${no ? '' : `<button class="btn ghost icon sm" data-a="save" data-code="${esc(code)}" aria-pressed="${sv}" aria-label="${sv ? t('saved') : t('save')}" title="${sv ? t('saved') : t('save')}">${I(sv ? 'saved' : 'save')}</button>`}</div>
   </article>`;
 }
-/* All codes in one table: what fits, what fits on a condition, and the close codes
+/* The full note of one code, under the cards. Its tabs switch between the codes. */
+function notePanel(all, on, ref) {
+  const { c, kind } = all.find(x => x.c.code === on), no = kind === 'no', code = c.code, ln = line(code), inf = c.info || {}, cond = condText(c);
+  const a = assessedOf(code), min = minRange(code);
+  const part = (k, html, cls = '') => (html ? `<div class="nt ${cls}"><h4>${t(k)}</h4><div>${html}</div></div>` : '');
+  const list = l => (l && l.length ? `<ul>${l.map(q => `<li>${esc(LE(q))}</li>`).join('')}</ul>` : '');
+  const near = code.length === 7 ? (TAR.bySub.get(subOf(code)) || []).map(l => l.code).slice(0, 12) : [];
+  const facts = [typeof c.conf === 'number' && !no ? `${t('confidence')}: <b class="num">${c.conf}%</b>` : '', min ? `${t('minValue')}: <b class="num">${esc(min)}</b>` : '', a && !a.c && a.b ? `${t('assessedAvgBond')}: <b class="num">${perKg(a.b[0])}/kg</b>` : '', ln && ln.own ? t('yourRates') : ''].filter(Boolean);
+  return `<section class="card np" id="fnote" aria-label="${t('fx_details')}">
+    <div class="np-t">${all.map(x => `<button type="button" class="code ${x.c.code === on ? 'on' : ''}" data-a="fnote" data-code="${esc(x.c.code)}" aria-pressed="${x.c.code === on}">${esc(x.c.code)}</button>`).join('')}</div>
+    <div class="np-b">
+      ${part(no ? 'fx_whyNot' : 'fx_why', esc(no ? nearText(c) : LE(inf.why)), 'w')}
+      ${no ? '' : part('fx_mustBe', esc(cond))}
+      ${part('fx_diff', esc(LE(inf.diff)))}
+      ${!no && ref && ref !== code ? part('fx_cost', costNote(code, ref)) : ''}
+      ${no ? '' : part('fx_confirm', list(inf.steps) || (cond ? esc(t('fx_confirmP')) : ''))}
+      ${part('docsNeeded', inf.docs && inf.docs.length ? esc(inf.docs.map(LE).join(', ')) : '')}
+      ${part('commonMistake', esc(LE(inf.mistake)))}
+      ${part('fx_rule', esc(LE(inf.note)))}
+      ${part('fx_line', ln ? esc(L(ln.d)) : '', 'w muted')}
+      ${code.length === 7 ? part('pickLine', near.length ? nearChips(near) : t('lastTwo') + ` <a href="${D.SRC.tariff}" target="_blank" rel="noopener">${t('openNbr')}</a>`, 'w') : ''}
+      ${ln && !hasRates(ln.r) ? part('ratesMissing', `<button class="btn sec sm" data-a="setRates" data-code="${esc(code)}">${t('setRates')}</button>`) : ''}
+    </div>
+    <div class="np-f small"><span>${facts.join('<i></i>')}</span><span>${c.checked ? `<span class="muted hc-c" title="${esc(t('fx_checkedP'))}">${I('shield')} ${t('fx_checked')}</span>` : ''}<button class="btn ghost sm" data-a="sources" data-code="${esc(code)}">${I('book')} ${t('sources')}</button></span></div>
+  </section>`;
+}
+/* All codes side by side: what fits, what fits on a condition, then the close codes
    that do not apply, which can be compared but not used. */
-function resultList(cands, sort, avoid = []) {
-  const f = S.finder, low = lowestTax(cands), lowV = low ? null : lowestValue(cands);
-  const max = Math.max(1, ...cands.concat(avoid).map(c => { const x = taxOf(c.code); return x ? x.tti : 0; }));
-  const fit = cands.filter(c => c.verdict === 'fits'), rest = cands.filter(c => c.verdict !== 'fits'), first = cands[0].code;
-  // the first code is set against the next one, all others against the first
-  const next = (cands[1] || avoid[0] || {}).code, open = f.open || new Set([first]);
-  const row = kind => c => resultRow(c, { kind, best: fit.length > 0 && c === fit[0], low: c.code === low, lowVal: c.code === lowV, max, open, ref: c.code === first ? next : first });
-  const kindOf = c => (c.verdict === 'fits' ? 'fit' : 'if');
-  const band = (k, p, cls) => `<div class="rb ${cls}"><b>${t(k)}</b><span>${t(p)}</span></div>`;
-  const plain = !rest.some(c => condText(c)); // a typed code, or word matches: nothing to sort into groups
-  const rank = c => (taxOf(c.code) || { rank: 1e9 }).rank;
-  const main = sort === 'tax' ? cands.slice().sort((a, b) => !!a.other - !!b.other || rank(a) - rank(b)).map(c => row(kindOf(c))(c)).join('')
-    : `${fit.length ? band('fx_fitH', 'fx_fitP', 'b-fit') + fit.map(row('fit')).join('') : ''}${rest.length ? (plain ? '' : band(fit.length ? 'fx_ifH' : 'fx_pickH', fit.length ? 'fx_ifP' : 'fx_pickP', 'b-if')) + rest.map(row('if')).join('') : ''}`;
-  return `<section class="card rt"><div class="rh" aria-hidden="true"><span>${t('fx_colCode')}</span><span>${t('fx_colWhat')}</span><span>${t('fx_totalTax')}</span><span>${t('fx_avg')}</span><span></span></div>
-    ${main}${avoid.length ? band('fx_nearH', 'fx_nearHP', 'b-no') + avoid.map(row('no')).join('') : ''}</section>`;
+function resultList(cands, sort, avoid = [], notes = true) {
+  const f = S.finder, low = lowestTax(cands), lowV = low ? null : lowestValue(cands), rank = c => (taxOf(c.code) || { rank: 1e9 }).rank;
+  const fit = cands.filter(c => c.verdict === 'fits'), first = cands[0].code, next = (cands[1] || {}).code;
+  const use = sort === 'tax' ? cands.slice().sort((a, b) => !!a.other - !!b.other || rank(a) - rank(b)) : fit.concat(cands.filter(c => c.verdict !== 'fits'));
+  const all = use.map(c => ({ c, kind: resultKind(c) })).concat(avoid.map(c => ({ c, kind: 'no' })));
+  const on = all.some(x => x.c.code === f.open) ? f.open : all[0].c.code;
+  return `<div class="hcs n${all.length > 4 ? 3 : all.length}">${all.map(({ c, kind }) => resultCard(c, { kind, best: c === fit[0], low: c.code === low, lowVal: c.code === lowV, on: notes && c.code === on })).join('')}</div>
+    ${notes ? notePanel(all, on, on === first ? next : first) : ''}`;
 }
 
 /* ---------- views ---------- */
@@ -887,23 +883,27 @@ V.finder = () => {
   const f = S.finder;
   if (!S.recent) ensure('recent', async () => { S.recent = (await API.get('/hs/recent')).searches; });
   const rec = (S.recent || []).filter((r, i, all) => L(r.product || ['', '']) && all.findIndex(q => L(q.product || ['', '']) === L(r.product)) === i).slice(0, 5);
-  return pageHead(t('nav_finder'), t('finderSub')) + `
-  <section class="card fs ${f.status === 'done' ? 'slim' : ''}" id="drop">
+  const more = f.more || f.mat || f.use, rerun = f.desc || f.imgs.length || f.result;
+  return `<div class="fw"><div class="fhd"><h1>${t('nav_finder')}</h1><p>${t('finderSub')}</p></div>
+  <section class="card fs" id="drop">
     <label class="sr" for="fdesc">${t('describe')}</label>
     <textarea id="fdesc" data-in="fdesc" rows="2" placeholder="${t('fx_ph')}">${esc(f.desc)}</textarea>
-    <div class="fs-p">${f.imgs.map((m, i) => `<div class="fs-i"><img src="${esc(m.url)}" alt="${t('uploaded')} ${i + 1}"><button type="button" data-a="clearImg" data-i="${i}" aria-label="${t('removeImg')}">${I('x')}</button></div>`).join('')}
-      ${f.imgs.length < MAX_PHOTOS ? `<button type="button" class="fs-add ${f.imgs.length ? 'mini' : ''}" data-a="pick">${I('image')}<span><b>${t(f.imgs.length ? 'fx_addMore' : 'fx_addPhoto')}</b><small>${t(f.imgs.length ? 'fx_addMoreP' : 'fx_addPhotoP')}</small></span></button>` : ''}</div>
+    ${f.imgs.length ? `<div class="fs-p">${f.imgs.map((m, i) => `<div class="fs-i"><img src="${esc(m.url)}" alt="${t('uploaded')} ${i + 1}"><button type="button" data-a="clearImg" data-i="${i}" aria-label="${t('removeImg')}">${I('x')}</button></div>`).join('')}</div>` : ''}
     <input type="file" id="fimg" accept="image/png,image/jpeg,image/webp" multiple hidden>
-    <details class="fs-m" ${f.more || f.mat || f.use ? 'open' : ''}><summary>${t('fx_more_')}</summary><div class="grid3">
+    <div class="fs-m" id="fmore" ${more ? '' : 'hidden'}>
       <label class="f">${t('material')}<input id="fmat" data-in="fmat" value="${esc(f.mat)}" placeholder="${t('fx_matPh')}"></label>
       <label class="f">${t('use')}<input id="fuse" data-in="fuse" value="${esc(f.use)}" placeholder="${t('fx_usePh')}"></label>
-      <label class="f">${t('origin')}<select id="forg" data-ch="forg">${ORIGINS.map(o => `<option ${o === f.origin ? 'selected' : ''}>${o}</option>`).join('')}</select></label></div></details>
+      <label class="f">${t('origin')}<select id="forg" data-ch="forg">${ORIGINS.map(o => `<option ${o === f.origin ? 'selected' : ''}>${o}</option>`).join('')}</select></label></div>
+    <div class="fs-b">
+      ${f.imgs.length < MAX_PHOTOS ? `<button type="button" class="tool" data-a="pick" title="${t('fx_addPhotoP')}">${I('image')} ${t(f.imgs.length ? 'fx_addMore' : 'fx_addPhoto')}</button>` : ''}
+      <button type="button" class="tool" data-a="fmore" aria-expanded="${!!more}" aria-controls="fmore">${I('plus')} ${t('fx_more_')}</button>
+      <span class="sp"></span>${rerun ? `<button class="tool" data-a="clearFinder">${t('clear')}</button>` : ''}
+      <button class="btn pri" data-a="find" ${f.status === 'loading' ? 'disabled' : ''}>${I('search')} ${t('findCodes')}</button></div>
     <div class="ferr" id="ferr2" role="alert">${f.status === 'error' ? '' : esc(f.err)}</div>
-    <div class="row"><button class="btn pri big" data-a="find" ${f.status === 'loading' ? 'disabled' : ''}>${I('search')} ${t('findCodes')}</button>${f.desc || f.imgs.length || f.result ? `<button class="btn ghost" data-a="clearFinder">${t('clear')}</button>` : ''}</div>
   </section>
-  <div id="fres" class="fres">${finderResults()}</div>
-  ${f.status === 'idle' ? `<div class="ftry"><div><div class="small muted">${t('trySample')}</div><div class="chips">${D.samples.map(s => `<button class="chip" data-a="sample" data-v="${s.key}">${esc(L(s.label))}</button>`).join('')}</div></div>
-    ${rec.length ? `<div><div class="small muted">${t('recentSearches')}</div><div class="chips">${rec.map(r => `<button class="chip" data-a="openSearch" data-id="${esc(r.id)}">${esc(L(r.product))} <span class="code muted">${esc(r.code)}</span></button>`).join('')}</div></div>` : ''}</div>` : ''}`;
+  ${f.status === 'idle' ? `<div class="ftry"><span class="small muted">${t('trySample')}</span><div class="chips">${D.samples.map(s => `<button class="chip" data-a="sample" data-v="${s.key}">${esc(L(s.label))}</button>`).join('')}</div>
+    ${rec.length ? `<span class="small muted">${t('recentSearches')}</span><div class="frec">${rec.map(r => `<button data-a="openSearch" data-id="${esc(r.id)}"><span>${esc(L(r.product))}</span><span class="code">${esc(r.code)}</span></button>`).join('')}</div>` : ''}</div>` : ''}
+  <div id="fres" class="fres">${finderResults()}</div></div>`;
 };
 /* what the AI saw in the photos: the user can put it right in one step */
 function seenBox(res) {
@@ -925,20 +925,17 @@ function finderResults() {
   const f = S.finder;
   if (f.status === 'idle') return '';
   if (f.status === 'loading') return `<section class="card fload" aria-live="polite"><span class="spin" aria-hidden="true"></span><div><b>${t(f.step > 1 ? 'load2' : f.imgs.length ? 'fx_loadPhoto' : 'load1')}</b><div class="small muted">${t(f.quick ? 'fx_quickP' : 'fx_wait')}</div></div></section>
-    ${f.quick ? `<div class="isquick">${resultList(f.quick, 'fit', f.quickNear)}</div>` : '<div class="hcs"><div class="sk" style="height:150px"></div><div class="sk" style="height:150px"></div></div>'}`;
+    ${f.quick ? `<div class="isquick">${resultList(f.quick, 'fit', f.quickNear, false)}</div>` : '<div class="hcs n3">' + '<div class="sk"></div>'.repeat(3) + '</div>'}`;
   if (f.status === 'error') return `<section class="card empty">${I('alert')}<h3>${t('errH')}</h3><p>${esc(f.err)}</p><button class="btn sec" data-a="find">${t('retry')}</button></section>`;
   const res = f.result;
   if (!res) return '';
   if (res.status === 'not_a_product' || !res.candidates.length) return `${seenBox(res)}<section class="card empty">${I('search')}<h3>${t('noMatchH')}</h3><p>${t(res.status === 'not_a_product' ? 'notProductP' : 'noMatchP')}</p></section>${askBox(res)}`;
   const cs = res.candidates, comparable = cs.filter(c => line(c.code)).length;
   const how = res.mode === 'keyword' ? `<div class="disc">${I('info')}<span>${t(res.aiError === 'ai_off' ? (isOwner() ? 'kwOffOwner' : 'kwOff') : 'kwBusy')}</span></div>` : '';
-  const low = cs.find(c => c.code === lowestTax(cs)), top = cs[0], known = low && top.verdict === 'fits';
-  const save = !known ? '' : low === top ? `<div class="lowb">${I('check')}<span><b>${t('fx_bestIsLow')}</b> <span class="code">${esc(low.code)}</span>, ${taxText(taxOf(low.code))}</span></div>`
-    : taxOf(top.code) && taxOf(low.code).rank < taxOf(top.code).rank - 0.05 ? `<div class="lowb">${I('scale')}<span><b>${t('fx_lowerH')}</b> <button class="linkb code" data-a="toCode" data-code="${esc(low.code)}">${esc(low.code)}</button>, ${taxText(taxOf(low.code))} (<span class="code">${esc(top.code)}</span>: ${taxText(taxOf(top.code))}). ${condText(low) ? `${t('fx_onlyIf')} ${esc(condText(low))}` : ''}</span></div>` : '';
   return `${seenBox(res)}
-    <div class="fr-h"><div><h2>${esc(L(res.product) || f.desc)}</h2><p class="small muted">${cs.length} ${t('possibleCodes')}${f.facts ? ' · ' + esc(f.facts) : ''}</p></div>
+    <div class="fr-h"><div><h2>${esc(L(res.product) || f.desc)}</h2>${f.facts ? `<p class="small muted">${esc(f.facts)}</p>` : ''}</div>
       ${cs.length > 1 ? `<div class="row"><div class="seg" role="group" aria-label="${t('fx_sort')}">${[['fit', 'fx_byFit'], ['tax', 'fx_byTax']].map(([k, l]) => `<button type="button" data-a="fsort" data-v="${k}" class="${f.sort === k ? 'on' : ''}" aria-pressed="${f.sort === k}">${t(l)}</button>`).join('')}</div>${comparable > 1 ? `<button class="btn ghost sm" data-a="compareSet">${I('scale')} ${t('compareThese')}</button>` : ''}</div>` : ''}</div>
-    ${how}${save}
+    ${how}
     ${resultList(cs, f.sort, res.avoid || [])}
     ${res.mode === 'ai' ? askBox(res) : ''}
     <p class="small muted fnote">${t('fx_note')} ${rateNote()}</p>`;
@@ -1728,12 +1725,12 @@ const A = {
   pick() { $('#fimg').click(); },
   async clearImg(el) { const f = S.finder; f.imgs.splice(Number(el.dataset.i), 1); f.facts = ''; f.thumb = f.imgs.length ? await makeThumb(f.imgs[0].url) : ''; render(); },
   fsort(el) { S.finder.sort = el.dataset.v; const b = $('#fres'); b.innerHTML = finderResults(); const n = $(`[data-a="fsort"][data-v="${el.dataset.v}"]`); if (n) n.focus({ preventScroll: true }); },
-  fopen(el) {
-    const f = S.finder, code = el.dataset.code, d = el.nextElementSibling, on = d.hidden;
-    if (!f.open) f.open = new Set($$('.rr-h[aria-expanded="true"]').map(b => b.dataset.code));
-    f.open[on ? 'add' : 'delete'](code); d.hidden = !on; el.setAttribute('aria-expanded', on);
+  fmore(el) { const f = S.finder, b = $('#fmore'); f.more = b.hidden; b.hidden = !f.more; el.setAttribute('aria-expanded', f.more); if (f.more) $('#fmat').focus(); },
+  fnote(el) {
+    const tab = !!el.closest('.np-t'); S.finder.open = el.dataset.code; $('#fres').innerHTML = finderResults();
+    if (!tab) $('#fnote').scrollIntoView({ block: 'nearest' });
+    $(`${tab ? '.np-t' : '.hc'} [data-a="fnote"][data-code="${el.dataset.code}"]`).focus({ preventScroll: true });
   },
-  toCode(el) { const h = $(`.rr-h[data-code="${el.dataset.code}"]`); if (h && h.getAttribute('aria-expanded') === 'false') A.fopen(h); const c = $(`[data-hc="${el.dataset.code}"]`); if (c) { c.scrollIntoView({ behavior: 'smooth', block: 'center' }); c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 1600); } },
   answer(el) { const f = S.finder, q = Number(el.dataset.q), k = Number(el.dataset.k); f.ans[q] = f.ans[q] === k ? undefined : k; $$(`[data-a="answer"][data-q="${q}"]`).forEach(b => { const on = Number(b.dataset.k) === f.ans[q]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); },
   sample(el) { const s = D.samples.find(x => x.key === el.dataset.v); S.finder = Object.assign(blankFinder(), { desc: L(s.desc), mat: L(s.mat), use: L(s.use) }); render(); runFind(); },
   clearFinder() { findSeq++; S.finder = blankFinder(); render(); },
