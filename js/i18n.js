@@ -100,7 +100,7 @@ window.DD_T = {
   // finder
   finderSub: ['Write the product name or add a photo', 'পণ্যের নাম লিখুন বা ছবি দিন'],
   uploaded: ['Uploaded product photo', 'আপলোড করা পণ্যের ছবি'], removeImg: ['Remove photo', 'ছবি সরান'],
-  describe: ['Product description', 'পণ্যের বর্ণনা'], 
+  
   material: ['Material', 'উপাদান'], use: ['Use', 'ব্যবহার'], origin: ['Origin', 'উৎস দেশ'],
   findCodes: ['Find HS codes', 'এইচএস কোড খুঁজুন'], trySample: ['Or try a sample product', 'অথবা একটি নমুনা পণ্য দিয়ে দেখুন'],
   
@@ -366,12 +366,12 @@ window.DD_T = {
   assessTotal: ['Assessment value', 'শুল্কায়ন মূল্য'], goodsHint: ['What you pay the seller', 'বিক্রেতাকে যা দেন'], assessHint: ['What duty is counted on', 'যার ওপর শুল্ক হিসাব হয়'],
 
   // finder page
-  fx_ph: ['What is the product? e.g. car floor mat, PVC. Or type an HS code', 'পণ্যটি কী? যেমন: গাড়ির ফ্লোর ম্যাট, পিভিসি। অথবা এইচএস কোড লিখুন'],
+  fx_name: ['Product name', 'পণ্যের নাম'],
+  fx_ph: ['e.g. car floor mat, PVC. Or type an HS code', 'যেমন: গাড়ির ফ্লোর ম্যাট, পিভিসি। অথবা এইচএস কোড লিখুন'],
   fx_addPhoto: ['Add photos', 'ছবি দিন'],
   fx_addPhotoP: ['Product, label or box. Up to 3', 'পণ্য, লেবেল বা বক্সের ছবি, সর্বোচ্চ ৩টি'],
   fx_addMore: ['Add photo', 'আরেকটি ছবি'],
   fx_max3: ['Up to 3 photos per search.', 'প্রতি সার্চে সর্বোচ্চ ৩টি ছবি।'],
-  fx_more_: ['More details', 'আরও তথ্য'],
   fx_matPh: ['e.g. PVC, steel, 100% cotton', 'যেমন: পিভিসি, স্টিল, ১০০% কটন'],
   fx_usePh: ['e.g. for cars, for the kitchen', 'যেমন: গাড়ির জন্য, রান্নাঘরের জন্য'],
   fx_imgBig: ['That photo is larger than 25 MB.', 'ছবিটি ২৫ MB এর বেশি।'],
@@ -391,7 +391,6 @@ window.DD_T = {
   fx_totalTax: ['Total tax', 'মোট শুল্ক-কর'],
   fx_onlyIf: ['Only if:', 'শুধু যদি:'],
   fx_why: ['Why this code', 'কেন এই কোড'],
-  fx_mustBe: ['Must be true', 'যা সত্য হতে হবে'],
   fx_avg: ['Avg assessed value', 'গড় শুল্কায়ন মূল্য'],
   fx_vs: ['Against', 'তুলনা'],
   fx_less: ['{n} points less tax', '{n} পয়েন্ট কম শুল্ক'],
@@ -413,7 +412,6 @@ window.DD_T = {
   fx_confirmP: ['Have this fact written on the invoice, packing list and catalogue, so customs can check it.', 'এই তথ্য ইনভয়েস, প্যাকিং লিস্ট ও ক্যাটালগে লেখা রাখুন, যাতে কাস্টমস মিলিয়ে দেখতে পারে।'],
   fx_rule: ['Rule', 'আইনের নিয়ম'],
   fx_nearP: ['A neighbouring line in the same heading, meant for other goods.', 'একই হেডিংয়ের পাশের কোড, অন্য পণ্যের জন্য।'],
-  fx_details: ['Details', 'বিস্তারিত'],
   fx_fits: ['Fits', 'মেলে'],
   fx_maybe: ['Possible', 'সম্ভাব্য'],
   fx_notThis: ['Not for this product', 'এই পণ্যের নয়'],
