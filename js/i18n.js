@@ -366,6 +366,7 @@ window.DD_T = {
   assessTotal: ['Assessment value', 'শুল্কায়ন মূল্য'], goodsHint: ['What you pay the seller', 'বিক্রেতাকে যা দেন'], assessHint: ['What duty is counted on', 'যার ওপর শুল্ক হিসাব হয়'],
 
   // finder page
+  fx_see: ['See details', 'বিস্তারিত দেখুন'],
   fx_name: ['Product name', 'পণ্যের নাম'],
   fx_ph: ['e.g. car floor mat, PVC. Or type an HS code', 'যেমন: গাড়ির ফ্লোর ম্যাট, পিভিসি। অথবা এইচএস কোড লিখুন'],
   fx_addPhoto: ['Add photos', 'ছবি দিন'],

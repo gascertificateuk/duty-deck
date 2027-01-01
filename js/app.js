@@ -532,15 +532,19 @@ function resultCard(c, x) {
   const list = l => (l && l.length ? `<ul>${l.map(q => `<li>${esc(LE(q))}</li>`).join('')}</ul>` : '');
   const part = (k, html, cls = '') => (html ? `<div class="nt ${cls}"><h4>${t(k)}</h4><div>${html}</div></div>` : '');
   const facts = [typeof c.conf === 'number' && !no ? `${t('confidence')}: <b class="num">${c.conf}%</b>` : '', min ? `${t('minValue')}: <b class="num">${esc(min)}</b>` : '', a && !a.c && a.b ? `${t('assessedAvgBond')}: <b class="num">${perKg(a.b[0])}/kg</b>` : '', ln && ln.own ? t('yourRates') : '', c.checked ? `<span class="hc-c" title="${esc(t('fx_checkedP'))}">${I('shield')} ${t('fx_checked')}</span>` : ''].filter(Boolean);
-  const notes = !x.notes ? '' : part(no ? 'fx_whyNot' : 'fx_why', esc(no ? nearText(c) : LE(inf.why)))
-    + part('fx_diff', esc(LE(inf.diff)))
+  const reason = no ? nearText(c) : LE(inf.why), words = part('fx_line', ln ? esc(L(ln.d)) : '', 'muted');
+  const why = (reason ? part(no ? 'fx_whyNot' : 'fx_why', esc(reason)) : words)
+    + (code.length === 7 ? part('pickLine', own7.length ? nearChips(own7) : t('lastTwo') + ` <a href="${D.SRC.tariff}" target="_blank" rel="noopener">${t('openNbr')}</a>`) : '')
+    + (ln && !hasRates(ln.r) ? part('ratesMissing', `<button class="btn sec sm" data-a="setRates" data-code="${esc(code)}">${t('setRates')}</button>`) : '');
+  const rest = part('fx_diff', esc(LE(inf.diff)))
     + part('fx_cost', !no && x.ref && x.ref !== code ? costNote(code, x.ref) : '')
     + part('fx_confirm', no ? '' : list(inf.steps) || (cond ? esc(t('fx_confirmP')) : ''))
     + part('docsNeeded', inf.docs && inf.docs.length ? esc(inf.docs.map(LE).join(', ')) : '')
     + part('commonMistake', esc(LE(inf.mistake)))
     + part('fx_rule', esc(LE(inf.note)))
-    + part('fx_line', ln ? esc(L(ln.d)) : '', 'muted')
-    + `${code.length === 7 ? part('pickLine', own7.length ? nearChips(own7) : t('lastTwo') + ` <a href="${D.SRC.tariff}" target="_blank" rel="noopener">${t('openNbr')}</a>`) : ''}${ln && !hasRates(ln.r) ? part('ratesMissing', `<button class="btn sec sm" data-a="setRates" data-code="${esc(code)}">${t('setRates')}</button>`) : ''}<div class="hc-i">${facts.map(v => `<span>${v}</span>`).join('')}<button class="btn ghost sm" data-a="sources" data-code="${esc(code)}">${I('book')} ${t('sources')}</button></div>`;
+    + (reason ? words : '')
+    + `<div class="hc-i">${facts.map(v => `<span>${v}</span>`).join('')}<button class="btn ghost sm" data-a="sources" data-code="${esc(code)}">${I('book')} ${t('sources')}</button></div>`;
+  const notes = !x.notes ? '' : `${why}<details class="hc-d"><summary>${t('fx_see')}<span class="sr"> ${esc(code)}</span><i aria-hidden="true"></i></summary>${rest}</details>`;
   return `<article class="card hc k-${kind} ${x.best ? 'on' : ''} ${notes ? 'full' : ''}" data-hc="${esc(code)}" style="--i:${x.i}">
     <div class="hc-p"><span class="pill2">${t(pill)}</span>${x.low ? `<span class="pill2 g">${t('fx_lowest')}</span>` : ''}${x.lowVal ? `<span class="pill2 g">${t('fx_lowVal')}</span>` : ''}</div>
     <div class="hc-t"><b class="code">${esc(code)}</b><span>${esc(title)}</span></div>
@@ -2291,6 +2295,11 @@ document.addEventListener('change', e => {
   d.classList.toggle('over', ev === 'dragover');
   if (ev === 'drop') finderImages(e.dataTransfer.files);
 }));
+/* details of codes that stand side by side open and close together, so they can be compared */
+document.addEventListener('toggle', e => {
+  const d = e.target, card = d.matches && d.matches('.hc-d') && d.closest('.hc'); if (!card) return;
+  $$('.hc', card.parentNode).forEach(c => { const o = $('.hc-d', c); if (o && c.offsetTop === card.offsetTop) o.open = d.open; });
+}, true);
 document.addEventListener('paste', e => {
   const fs = Array.from((e.clipboardData && e.clipboardData.files) || []).filter(f => /^image\//.test(f.type));
   if (fs.length && route() === 'finder') { e.preventDefault(); finderImages(fs); }
